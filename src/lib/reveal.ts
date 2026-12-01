@@ -1,13 +1,64 @@
 import type { CryptFlare } from '@cryptflare/sdk'
 
-import { MAX_BATCH_SIZE, chunk } from '@/lib/secret-validation'
+import { getOrg } from '@/lib/config'
 import { errorStatus } from '@/lib/guards'
+import { Keyring } from '@/lib/local-env/keyring'
+import {
+  fetchSealedSecrets,
+  isRevealForbidden,
+  openSealedSecrets,
+} from '@/lib/local-env/sealed-secrets'
+import { MAX_BATCH_SIZE, chunk } from '@/lib/secret-validation'
 
 type Scope = {
   organisation?: string
   workspace: string
   environment: string
   podId?: string
+}
+
+type RevealOptions = {
+  /**
+   * `false` rethrows the 403 a role without `secrets:read` gets, instead of
+   * falling back to sealed values. For callers that write what they reveal
+   * to disk and must choose ciphertext themselves (`cf pull`).
+   */
+  sealedFallback?: boolean
+}
+
+/** Scopes this process learnt it may run with but not reveal (`secrets:use`). */
+const restrictedScopes = new Set<string>()
+
+function scopeId(scope: Scope): string {
+  return `${scope.organisation ?? getOrg() ?? ''}/${scope.workspace}/${scope.environment}`
+}
+
+/**
+ * Whether a reveal in this scope fell back to sealed values: the member may
+ * run with the values but not reveal them. Anything that writes values to
+ * disk for this scope writes ciphertext (`cf sync` treats the binding as
+ * encrypted).
+ */
+export function isRevealRestricted(scope: Scope): boolean {
+  return restrictedScopes.has(scopeId(scope))
+}
+
+/**
+ * The same values, for a role with `secrets:use` but not `secrets:read`:
+ * pulled as `cf:v1` ciphertext and opened in memory, never on disk here.
+ */
+async function revealSealed(
+  client: CryptFlare,
+  scope: Scope,
+  keys?: string[],
+): Promise<Map<string, string>> {
+  const org = scope.organisation ?? getOrg() ?? ''
+  const keyScope = { org, workspace: scope.workspace, environment: scope.environment }
+  const sealed = await fetchSealedSecrets(client, { ...keyScope, pod: scope.podId }, 1)
+  const opened = await openSealedSecrets(sealed, new Keyring(client), keyScope)
+  restrictedScopes.add(scopeId(scope))
+  const wanted = keys ? new Set(keys) : null
+  return new Map(Object.entries(opened).filter(([key]) => !wanted || wanted.has(key)))
 }
 
 /**
@@ -26,6 +77,20 @@ type Scope = {
  * @param keys Keys to fetch. Omit to fetch every secret in the environment.
  */
 export async function revealSecrets(
+  client: CryptFlare,
+  scope: Scope,
+  keys?: string[],
+  options: RevealOptions = {},
+): Promise<Map<string, string>> {
+  try {
+    return await revealPlain(client, scope, keys)
+  } catch (err) {
+    if (!isRevealForbidden(err) || options.sealedFallback === false) throw err
+    return revealSealed(client, scope, keys)
+  }
+}
+
+async function revealPlain(
   client: CryptFlare,
   scope: Scope,
   keys?: string[],

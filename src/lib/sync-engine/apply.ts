@@ -5,7 +5,7 @@ import type { CryptFlare } from '@cryptflare/sdk'
 import { applyEnvChanges, parseEnvContent, renderEnvFile, toValueMap } from '@/lib/env-file'
 import { decryptValues, encryptValues } from '@/lib/local-env/sync-codec'
 import { macValue, type SyncState } from '@/lib/sync-state'
-import { revealSecrets } from '@/lib/reveal'
+import { isRevealRestricted, revealSecrets } from '@/lib/reveal'
 import { chunk } from '@/lib/secret-validation'
 import { scopeFor } from '@/lib/sync-engine/plan'
 import type { ApplyResult, BindingPlan, Scope, SyncAction } from '@/lib/sync-engine/plan'
@@ -94,7 +94,7 @@ export async function applyPlan(
     writeFileSync(
       conflictFile,
       renderEnvFile(
-        plan.encrypted
+        plan.encrypted || isRevealRestricted(scope)
           ? await encryptValues(client, scope, preserved, plan.fileValues ?? new Map())
           : preserved,
         `# Local values that lost a CryptFlare sync conflict at ${new Date().toISOString()}`,
@@ -127,9 +127,12 @@ export async function applyPlan(
     const updates = new Map<string, string>()
     const additions = new Map<string, string>()
     // Encrypted mode: what is written is ciphertext; the values stay plaintext in memory.
-    const written = plan.encrypted
-      ? await encryptValues(client, scope, incoming, plan.fileValues ?? new Map())
-      : incoming
+    // A member who may run with the values but not reveal them (`secrets:use`)
+    // always gets ciphertext, whatever the binding says.
+    const written =
+      plan.encrypted || isRevealRestricted(scope)
+        ? await encryptValues(client, scope, incoming, plan.fileValues ?? new Map())
+        : incoming
     for (const [k, v] of written) {
       if (plan.localValues.has(k)) updates.set(k, v)
       else additions.set(k, v)

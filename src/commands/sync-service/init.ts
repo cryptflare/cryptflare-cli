@@ -11,7 +11,7 @@ import * as output from '@/lib/output'
 import { collidingFiles, describeCollision, findBindingCollisions } from '@/lib/binding-collisions'
 import { describePlanRefusal, provisionWithinPlan } from '@/lib/plan-allowance'
 import { loadRegistry, saveRegistry, type SyncProject } from '@/lib/sync-registry'
-import { revealSecrets } from '@/lib/reveal'
+import { isRevealRestricted, revealSecrets } from '@/lib/reveal'
 import { decryptValues, encryptValues, hasCiphertext } from '@/lib/local-env/sync-codec'
 import { newScopeCache, seedFromValues } from '@/lib/provision'
 import { applyEnvChanges, parseEnvContent, renderEnvFile, toValueMap } from '@/lib/env-file'
@@ -236,9 +236,10 @@ you agree. New project, start to finish:
             const existing = existsSync(target)
               ? toValueMap(parseEnvContent(readFileSync(target, 'utf-8')))
               : new Map<string, string>()
-            // An encrypted binding gets ciphertext, never plaintext, on disk.
+            // An encrypted binding gets ciphertext, never plaintext, on disk,
+            // and so does a member who may run but not reveal (`secrets:use`).
             const secrets =
-              binding.encrypted || hasCiphertext(existing)
+              binding.encrypted || hasCiphertext(existing) || isRevealRestricted(scope)
                 ? await encryptValues(client, scope, revealed, existing)
                 : revealed
 

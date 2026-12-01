@@ -1,5 +1,18 @@
 # @cryptflare/cli
 
+## 0.12.0
+
+### Minor Changes
+
+- bce048a: `cf run`, `cf pull` and `cf sync` work for members with `secrets:use` but no `secrets:read`. Values are pulled as `cf:v1` ciphertext: `cf run` decrypts them in memory for the child, and `cf pull` and `cf sync` write ciphertext to the file whatever the binding says. `cf env`, which prints values, refuses for such a member. `cf pull --encrypted` writes ciphertext for anyone.
+
+### Patch Changes
+
+- b44798c: Update `cross-spawn` to 7.1.2, which fixes command injection on Windows when spawning batch files. `cf run` spawns the command you give it, so this matters when that command is a `.bat` or `.cmd` file.
+- Updated dependencies [6c28f25]
+- Updated dependencies [0d6ebc2]
+  - @cryptflare/sdk@1.3.4
+
 ## 0.11.1
 
 ### Patch Changes

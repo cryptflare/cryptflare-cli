@@ -48,7 +48,15 @@ import * as output from '@/lib/output'
 import { EXIT_CODES } from '@/lib/exit-codes'
 import { errorCode } from '@/lib/guards'
 
-async function fetchEnv(ctx: ResolvedContext): Promise<Record<string, string>> {
+/**
+ * The environment's values. `sealedFallback: false` for a caller that prints
+ * them (`cf env`): a role with `secrets:use` but not `secrets:read` may hand
+ * values to a child process, never to the terminal.
+ */
+async function fetchEnv(
+  ctx: ResolvedContext,
+  { sealedFallback = true }: { sealedFallback?: boolean } = {},
+): Promise<Record<string, string>> {
   const client = getClient()
   const scope = {
     organisation: ctx.org,
@@ -58,7 +66,9 @@ async function fetchEnv(ctx: ResolvedContext): Promise<Record<string, string>> {
   }
   // One request for the whole environment instead of a list plus one reveal
   // per key - `cf run` starts a process, so its latency is felt every time.
-  return Object.fromEntries(await revealSecrets(client, scope))
+  // A role with `secrets:use` but not `secrets:read` gets the same values,
+  // pulled as cf:v1 ciphertext and opened in memory (`revealSecrets`).
+  return Object.fromEntries(await revealSecrets(client, scope, undefined, { sealedFallback }))
 }
 
 const NO_LOCAL_FILES: LocalFilesPlan = { env: {}, materialize: [], devVars: [], restored: [] }
@@ -259,7 +269,7 @@ Examples:
   .action(async (opts) => {
     try {
       const ctx = resolveContext(opts)
-      const pairs = await fetchEnv(ctx)
+      const pairs = await fetchEnv(ctx, { sealedFallback: false })
 
       switch (opts.format) {
         case 'shell':
