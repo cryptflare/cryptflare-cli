@@ -181,6 +181,13 @@ const missingUntil = new Map<string, number>()
 /** Consecutive 429 / 5xx answers after which a pass stops. */
 export const OVERLOAD_LIMIT = 3
 
+/**
+ * 429 / 5xx answers in one pass, in a row or not, after which it stops. An
+ * API refusing some requests answers others, and each answer reset the
+ * in-a-row count, so a pass could see dozens of 503s without stopping.
+ */
+export const OVERLOAD_TOTAL_LIMIT = 5
+
 export async function runPass(opts: PassOptions): Promise<PassSummary> {
   const projects = opts.projects ?? selectProjects(opts.projectId)
   const summary: PassSummary = {
@@ -206,6 +213,7 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
   // Consecutive 429 / 5xx answers. Past OVERLOAD_LIMIT the pass stops: going
   // on only adds load to an API that is already refusing it.
   let overloadedInARow = 0
+  let overloadedInPass = 0
 
   projectLoop: for (const project of projects) {
     const manifestCapture = loadManifestCapture(project)
@@ -287,11 +295,17 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
         // carry on; the next pass retries from the same baseline.
         output.printError(chalk.red(`[${label}] ${errorMessage(err)}`))
         if (status === 429 || (status !== undefined && status >= 500)) {
-          if (++overloadedInARow >= OVERLOAD_LIMIT) {
+          overloadedInARow++
+          overloadedInPass++
+          const inARow = overloadedInARow >= OVERLOAD_LIMIT
+          if (inARow || overloadedInPass >= OVERLOAD_TOTAL_LIMIT) {
             summary.overloaded = true
+            const howOften = inARow
+              ? `${OVERLOAD_LIMIT} times in a row`
+              : `${OVERLOAD_TOTAL_LIMIT} times this pass`
             output.printError(
               chalk.yellow(
-                `[sync] the API answered ${status} ${OVERLOAD_LIMIT} times in a row; stopping this pass and backing off.`,
+                `[sync] the API answered ${status} ${howOften}; stopping this pass and backing off.`,
               ),
             )
             break projectLoop

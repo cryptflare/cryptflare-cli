@@ -1,5 +1,11 @@
 # @cryptflare/cli
 
+## 0.13.1
+
+### Patch Changes
+
+- bd671bc: `cf sync` stops a pass after 5 overload answers (429 or 5xx) in total, not only after 3 in a row. An API refusing some requests still answers others, and each answer reset the in-a-row count, so a pass could log dozens of 503s before backing off.
+
 ## 0.13.0
 
 ### Minor Changes
