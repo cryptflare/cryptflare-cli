@@ -162,6 +162,31 @@ describe('findEnvFiles', () => {
     expect(findEnvFiles(root)).toEqual(['.envrc', 'apps/api/.dev.vars', 'apps/web/.env.local'])
   })
 
+  it('never enters worktrees, nested checkouts, tool directories or templates', () => {
+    touch(
+      '.env',
+      // Claude Code worktrees: whole checkouts of this repository.
+      '.claude/worktrees/fix-a/.env',
+      '.claude/worktrees/fix-a/apps/web/.env.production',
+      // Installed standards and blueprint templates.
+      '.standards/blueprints/app/files/{{apiDir}}/.dev.vars.example.tmpl',
+      'blueprints/files/{{webDir}}/.env',
+      // A nested repository is its own project.
+      'vendor-repo/.git/HEAD',
+      'vendor-repo/.env',
+      '.github/.env',
+      'apps/api/.dev.vars.example.tmpl',
+      'apps/api/.env.sample.local',
+    )
+    expect(findEnvFiles(root)).toEqual(['.env'])
+  })
+
+  it('treats a worktree checkout (a .git file) as not part of the repository', () => {
+    touch('.env', 'wt/.env')
+    writeFileSync(join(root, 'wt', '.git'), 'gitdir: ../.git/worktrees/wt\n')
+    expect(findEnvFiles(root)).toEqual(['.env'])
+  })
+
   it('returns nothing for a repository with no env files', () => {
     touch('src/index.ts')
     expect(findEnvFiles(root)).toEqual([])

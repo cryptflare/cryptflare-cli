@@ -22,20 +22,24 @@ import { BRAND } from '../_vendored/brand'
 
 import { getClient } from '@/lib/api'
 import {
-  alreadyConnected,
   collect,
-  createEnvironment,
+  createPushes,
+  ensureGithubEnvironments,
   findOwnerIntegration,
   installationSettingsUrl,
-  listEnvironments,
+  manifestPushTargets,
   parseKeyList,
   parsePushTargets,
+  planGithubPushes,
   splitRepo,
   viewRepo,
   type GitHubIntegration,
   type GitHubRepo,
 } from '@/lib/github-push'
+import type { ManifestGithub } from '@/lib/manifest-github'
 import * as output from '@/lib/output'
+import { findManifestRoot } from '@/lib/project-context'
+import { loadManifest } from '@/lib/project-manifest'
 import * as progress from '@/lib/progress'
 import { resolveContext, resolveOrg } from '@/lib/resolve'
 
@@ -60,6 +64,12 @@ type ConnectOptions = {
   json?: boolean
 }
 
+/** The `github` section of the nearest `.cryptflare.json`, if it has one. */
+function githubSectionHere(): ManifestGithub | undefined {
+  const root = findManifestRoot(process.cwd())
+  return root ? loadManifest(root).github : undefined
+}
+
 /** The repository through `gh`, or from `--repo` alone when `gh` is not there. */
 function resolveRepo(repo: string | undefined): { repo: GitHubRepo; checked: boolean } {
   try {
@@ -73,40 +83,14 @@ function resolveRepo(repo: string | undefined): { repo: GitHubRepo; checked: boo
   }
 }
 
-/** Creates the GitHub environments the targets name that the repository lacks. */
-function ensureGithubEnvironments(repo: GitHubRepo, wanted: string[], create: boolean): void {
-  if (wanted.length === 0) return
-  const existing = new Set(listEnvironments(repo).map((name) => name.toLowerCase()))
-  const missing = wanted.filter((name) => !existing.has(name.toLowerCase()))
-  if (missing.length === 0) return
-  const where = `${repo.owner}/${repo.name}`
-  if (!create) {
-    throw new Error(
-      `${where} has no GitHub environment ${missing.join(', ')}. Create it, or drop --no-create-environments.`,
-    )
-  }
-  if (!repo.admin) {
-    throw new Error(
-      `${where} has no GitHub environment ${missing.join(', ')}, and creating one needs admin on the repository. Ask an admin, or create it in the repository settings.`,
-    )
-  }
-  for (const name of missing) {
-    createEnvironment(repo, name)
-    output.success(`Created GitHub environment ${name} on ${where}`)
-  }
-}
-
-/** The installation on the owner, sending the browser to install the App when there is none. */
-async function ensureInstallation(
+/** Waits for the App to be installed on the owner, sending the browser to install it. */
+async function waitForInstallation(
   client: CryptFlare,
   organisation: string,
   owner: string,
   browser: boolean,
 ): Promise<GitHubIntegration> {
   const list = async () => (await client.integrations.list({ organisation })).data
-  const found = findOwnerIntegration(await list(), owner)
-  if (found) return found
-
   const { data } = await client.integrations.githubInstallUrl({ organisation })
   output.print()
   output.print(`  ${chalk.bold(`Install the ${BRAND.name} GitHub App on ${owner}`)}`)
@@ -135,26 +119,6 @@ async function ensureInstallation(
   throw new Error(`The App was not installed on ${owner} within 15 minutes. Run this again.`)
 }
 
-/** Refuses a repository the installation was not given access to. */
-async function assertRepoReachable(
-  client: CryptFlare,
-  organisation: string,
-  integration: GitHubIntegration,
-  repo: GitHubRepo,
-): Promise<void> {
-  if (integration.repositorySelection !== 'selected') return
-  const { data } = await client.integrations.listRepositories({
-    organisation,
-    integrationId: integration.id,
-    q: repo.name,
-  })
-  const full = `${repo.owner}/${repo.name}`.toLowerCase()
-  if (data.repos.some((r) => r.full_name.toLowerCase() === full)) return
-  throw new Error(
-    `The CryptFlare GitHub App cannot reach ${repo.owner}/${repo.name}. Add the repository to the installation at ${installationSettingsUrl(integration)}, then run this again.`,
-  )
-}
-
 async function connect(opts: ConnectOptions): Promise<void> {
   const firstEnv = opts.env[0]?.split(':')[0]
   const context = resolveContext({
@@ -163,72 +127,51 @@ async function connect(opts: ConnectOptions): Promise<void> {
     ...(firstEnv ? { env: firstEnv } : {}),
   })
   const organisation = context.org
-  const targets = parsePushTargets(opts.env, context.env, opts.repositorySecrets === true)
-  const keyFilter = parseKeyList(opts.only)
-  const excludeKeys = parseKeyList(opts.exclude)
+  // With no --env, a `github` section in .cryptflare.json says what to push.
+  const manifestGithub = opts.env.length === 0 ? githubSectionHere() : undefined
+  const targets = manifestGithub
+    ? manifestPushTargets(manifestGithub)
+    : parsePushTargets(opts.env, context.env, opts.repositorySecrets === true)
+  if (manifestGithub?.syncMode === 'auto' && opts.auto === undefined) opts.auto = true
 
   const { repo, checked } = resolveRepo(opts.repo)
   const where = `${repo.owner}/${repo.name}`
   if (checked) {
     const wanted = targets.flatMap((t) => (t.githubEnvironment ? [t.githubEnvironment] : []))
-    ensureGithubEnvironments(repo, wanted, opts.createEnvironments)
+    for (const name of ensureGithubEnvironments(repo, wanted, opts.createEnvironments)) {
+      output.success(`Created GitHub environment ${name} on ${where}`)
+    }
   }
 
   const client = getClient()
-  const workspaces = await client.workspaces.list({ organisation })
-  const workspace = workspaces.find(
-    (w) => w.slug === context.workspace || w.id === context.workspace,
-  )
-  if (!workspace) throw new Error(`No workspace ${context.workspace} in this organisation.`)
-  const environments = await client.environments.list({ organisation, workspace: workspace.id })
-  const resolved = targets.map((target) => {
-    const environment = environments.find((e) => e.slug === target.env || e.id === target.env)
-    if (!environment) throw new Error(`No environment ${target.env} in ${workspace.slug}.`)
-    return { ...target, environment }
+  let plan = await planGithubPushes(client, {
+    organisation,
+    workspace: context.workspace,
+    targets,
+    repo,
   })
-
-  const integration = await ensureInstallation(client, organisation, repo.owner, opts.browser)
-  await assertRepoReachable(client, organisation, integration, repo)
-
-  const existing = (await client.syncConnections.list({ organisation })).data
-  const created: Array<{ id: string; env: string; githubEnvironment: string | null }> = []
-  const skipped: string[] = []
-  for (const target of resolved) {
-    if (alreadyConnected(existing, target.environment.id, repo, target.githubEnvironment)) {
-      skipped.push(target.environment.slug)
-      continue
-    }
-    const { data: connection } = await client.syncConnections.create({
+  if (!plan.integration) {
+    await waitForInstallation(client, organisation, repo.owner, opts.browser)
+    plan = await planGithubPushes(client, {
       organisation,
-      workspaceId: workspace.id,
-      environmentId: target.environment.id,
-      provider: 'github',
-      authMethod: 'github_app',
-      // The API mints a GitHub App installation token in its place.
-      credentials: 'github_app',
-      providerConfig: {
-        owner: repo.owner,
-        repo: repo.name,
-        secretType: 'actions',
-        ...(target.githubEnvironment ? { environment: target.githubEnvironment } : {}),
-      },
-      syncMode: opts.auto ? 'auto' : 'manual',
-      ...(opts.prefix ? { keyPrefix: opts.prefix } : {}),
-      ...(keyFilter ? { keyFilter } : {}),
-      ...(excludeKeys ? { excludeKeys } : {}),
+      workspace: context.workspace,
+      targets,
+      repo,
     })
-    created.push({
-      id: connection.id,
-      env: target.environment.slug,
-      githubEnvironment: target.githubEnvironment,
-    })
+  }
+  if (plan.integration && plan.reachable === false) {
+    throw new Error(
+      `The CryptFlare GitHub App cannot reach ${where}. Add the repository to the installation at ${installationSettingsUrl(plan.integration)}, then run this again.`,
+    )
   }
 
-  if (opts.push) {
-    for (const connection of created) {
-      await client.syncConnections.trigger({ organisation, connectionId: connection.id })
-    }
-  }
+  const { created, skipped } = await createPushes(client, organisation, plan, repo, {
+    syncMode: opts.auto ? 'auto' : 'manual',
+    keyPrefix: opts.prefix,
+    keyFilter: parseKeyList(opts.only),
+    excludeKeys: parseKeyList(opts.exclude),
+    push: opts.push,
+  })
 
   if (opts.json) return output.json({ repository: where, created, skipped })
   for (const connection of created) {
@@ -282,6 +225,8 @@ Examples:
       push staging and production to the GitHub environments of the same names
   cf github connect --repo acme/api --env prod:production --only STRIPE_SECRET_KEY,DATABASE_URL
   cf github connect --env ci --repository-secrets --push
+  cf github connect
+      with no --env, set up what the "github" section of .cryptflare.json names
 
 Needs the GitHub CLI signed in (gh auth login) to read the repository and
 create GitHub environments. Its token stays with gh: pushes run through the

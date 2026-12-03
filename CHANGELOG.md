@@ -1,5 +1,24 @@
 # @cryptflare/cli
 
+## 0.13.0
+
+### Minor Changes
+
+- b545362: GitHub pushes for AI agents and committed manifests.
+  - `cf mcp serve` has two new tools: `github_status` reports the repository (read from the git remote), whether the CryptFlare GitHub App is installed on the owner and reaches it, and which pushes exist; `github_connect` creates the missing pushes. Neither reads or returns a secret value.
+  - `.cryptflare.json` takes an optional `github` section naming environments to push to the repository's GitHub Actions secrets. `cf sync init`, and the background service's automatic setup, create those pushes; `cf github connect` with no `--env` uses it too. A missing App installation is reported in one line and never fails setup.
+
+### Patch Changes
+
+- b545362: Automatic setup no longer binds copies, templates or more files than a person would check, and the sync service backs off an overloaded API.
+  - Env file discovery skips dot-directories (`.claude/worktrees`, `.standards`), nested checkouts, template directories and template files such as `.dev.vars.example.tmpl`.
+  - Git worktrees are never set up as projects of their own. A repository with more than 12 env files, or more than 5 new ones at once, is reported instead of set up.
+  - A pass stops after three 429 or 5xx answers in a row and the service doubles its interval; a failed pass no longer polls at full rate. A file whose environment is missing is retried hourly instead of every pass.
+  - Fixes a listener leak in `cf sync watch` that logged `MaxListenersExceededWarning`.
+
+- Updated dependencies [b545362]
+  - @cryptflare/sdk@1.4.2
+
 ## 0.12.1
 
 ### Patch Changes

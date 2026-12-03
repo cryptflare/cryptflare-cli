@@ -127,7 +127,12 @@ export type RediscoverReport = {
   /** Files that could not be bound for another reason. */
   failed: Array<NewBinding & { message: string }>
   allowance: PlanAllowance | null
+  /** New files found in one scan when there were too many to bind without a person. */
+  tooMany?: number
 }
+
+/** More new env files than this in one scan are not bound automatically. */
+export const MAX_NEW_FILES_AT_ONCE = 5
 
 export type RediscoverOptions = {
   /**
@@ -165,9 +170,20 @@ export async function rediscoverProjects(
 
   for (const project of projects) {
     const registry = loadRegistry(options.registryPath)
-    const candidates = findNewBindings(project, registry).filter(
+    const due = findNewBindings(project, registry).filter(
       (binding) => (retryAt.get(retryKey(project, binding.file)) ?? 0) <= now,
     )
+    // Many new env files at once is a copy or a generated tree, not a person
+    // adding one: binding them would create an environment per file and poll
+    // each one every pass. Leave them for a person to look at.
+    const fresh = due.filter((binding) => !binding.inManifest)
+    const tooMany = fresh.length > MAX_NEW_FILES_AT_ONCE ? fresh.length : 0
+    if (tooMany > 0) {
+      for (const binding of fresh)
+        retryAt.set(retryKey(project, binding.file), now + REDISCOVER_RETRY_MS)
+      reports.push({ project, added: [], refused: [], failed: [], allowance: null, tooMany })
+    }
+    const candidates = tooMany > 0 ? due.filter((binding) => binding.inManifest) : due
     if (candidates.length === 0) continue
 
     const orgKey = project.org ?? ''

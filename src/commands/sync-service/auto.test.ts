@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), pending: vi.fn() }))
 
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }))
-vi.mock('@/lib/auto-onboard', () => ({ pendingRepositories: mocks.pending }))
+vi.mock('@/lib/auto-onboard', () => ({
+  MAX_AUTO_ENV_FILES: 12,
+  pendingRepositories: mocks.pending,
+}))
 vi.mock('@/lib/sync-registry', () => ({
   loadRegistry: () => ({ projects: [], roots: ['/code'] }),
   saveRegistry: vi.fn(),
@@ -51,5 +54,11 @@ describe('onboardPending', () => {
     })
     await expect(onboardPending(() => stop)).resolves.toBe(1)
     expect(mocks.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('never runs setup for a repository with too many env files', async () => {
+    mocks.pending.mockReturnValue([{ path: '/code/big', action: 'too-many', files: 40 }])
+    await expect(onboardPending()).resolves.toBe(0)
+    expect(mocks.spawn).not.toHaveBeenCalled()
   })
 })

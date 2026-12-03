@@ -18,6 +18,7 @@ import { applyEnvChanges, parseEnvContent, renderEnvFile, toValueMap } from '@/l
 import { MANIFEST_FILENAME, hasManifest, loadManifest } from '@/lib/project-manifest'
 import { proposeManifest, writeManifestFromRegistry } from '@/commands/sync-service/manifest-writer'
 import { errorMessage } from '@/lib/guards'
+import { applyManifestGithub } from '@/lib/github-push'
 
 export const initCommand = new Command('init')
   .description(
@@ -339,6 +340,18 @@ you agree. New project, start to finish:
         saveRegistry(registry)
         output.print()
         output.success(`Registered ${chalk.bold(id)} for ongoing sync.`)
+      }
+
+      // Opt-in GitHub pushes from the manifest. Reported, never fatal.
+      const githubWorkspace = manifest.workspace ?? manifest.bindings[0]?.workspace
+      if (manifest.github && org && githubWorkspace) {
+        await applyManifestGithub(getClient(), {
+          organisation: org,
+          workspace: githubWorkspace,
+          root,
+          github: manifest.github,
+          log: { success: output.success, info: output.info, warn: output.warn },
+        })
       }
 
       if (failures.length > 0) {

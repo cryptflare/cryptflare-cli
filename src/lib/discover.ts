@@ -26,7 +26,7 @@
  * files land on the same name, each gets its file name appended.
  */
 
-import { readdirSync, type Dirent } from 'node:fs'
+import { existsSync, readdirSync, type Dirent } from 'node:fs'
 import { basename, join, relative, sep } from 'node:path'
 
 import type { CaptureMode } from '@/lib/capture'
@@ -53,8 +53,19 @@ const SKIPPED_DIRECTORIES = new Set([
   '.cache',
 ])
 
-/** Suffixes of files that are committed on purpose and hold no real values. */
-const EXAMPLE_SUFFIX = /\.(example|sample|template|dist|hbs|defaults)$/i
+/**
+ * Files committed on purpose that hold no real values: an example or template
+ * marker anywhere after the env name (`.env.example`, `.dev.vars.example.tmpl`,
+ * `.env.sample.local`), or a template-engine suffix.
+ */
+const EXAMPLE_SUFFIX =
+  /\.(example|sample|template|dist|hbs|defaults|tmpl|tpl|j2|jinja2?|mustache|njk)(\.|$)/i
+
+/**
+ * A directory name with template placeholders (`{{apiDir}}`, `<%= app %>`,
+ * `__name__`) belongs to a generator or blueprint, not to a running project.
+ */
+const TEMPLATE_DIRECTORY = /\{\{|\}\}|<%|%>|^__.+__$/
 
 /**
  * Files that sit beside an env file and share its name but are not one: the
@@ -217,6 +228,24 @@ export function planNewBindings(
   return added
 }
 
+/**
+ * Whether the walk may go into a subdirectory. It never enters:
+ *
+ * - dependencies and build output (`SKIPPED_DIRECTORIES`);
+ * - dot-directories (`.claude`, `.standards`, `.github`, `.vscode`): tool
+ *   state, never the project's own config. `.claude/worktrees/*` holds whole
+ *   checkouts of the same repository, and binding them once uploaded every
+ *   env file again per worktree;
+ * - a directory with its own `.git` (a nested repository, a worktree or a
+ *   submodule): it is a project of its own, or a copy of this one;
+ * - template directories (`{{apiDir}}`).
+ */
+export function isSearchableDirectory(parent: string, name: string): boolean {
+  if (SKIPPED_DIRECTORIES.has(name) || name.startsWith('.')) return false
+  if (TEMPLATE_DIRECTORY.test(name)) return false
+  return !existsSync(join(parent, name, '.git'))
+}
+
 /** Finds env files under a directory, skipping dependencies, build output and examples. */
 export function findEnvFiles(root: string): string[] {
   const found: string[] = []
@@ -230,7 +259,7 @@ export function findEnvFiles(root: string): string[] {
     }
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (depth < MAX_SEARCH_DEPTH && !SKIPPED_DIRECTORIES.has(entry.name))
+        if (depth < MAX_SEARCH_DEPTH && isSearchableDirectory(directory, entry.name))
           walk(join(directory, entry.name), depth + 1)
       } else if (entry.isFile() && isEnvFileName(entry.name)) {
         found.push(relative(root, join(directory, entry.name)).split(sep).join('/'))

@@ -17,6 +17,7 @@ import {
 } from '@/lib/sync-registry'
 import { newScopeCache } from '@/lib/provision'
 import { errorMessage } from '@/lib/guards'
+import { MANIFEST_FILENAME } from '@/lib/project-manifest'
 
 /** Files that could not be bound, and when each may be tried again. */
 const rediscoverRetryAt = new Map<string, number>()
@@ -70,6 +71,14 @@ export async function rediscover(
       output.printError(
         chalk.green(
           `[${id}/${binding.file}] new env file, now synced with ${binding.workspace}/${binding.environment} (capture: ${mode})`,
+        ),
+      )
+    }
+    if (report.tooMany) {
+      once(
+        `${id}:too-many:${report.tooMany}`,
+        chalk.yellow(
+          `[${id}] ${report.tooMany} new env files at once; not binding them automatically. Bind the ones you want in ${MANIFEST_FILENAME}, or list the rest under "ignore".`,
         ),
       )
     }

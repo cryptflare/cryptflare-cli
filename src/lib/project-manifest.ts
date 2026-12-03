@@ -25,6 +25,7 @@ import { isAbsolute, join } from 'node:path'
 
 import { readCaptureMode, type CaptureMode } from '@/lib/capture'
 import { errorMessage, isRecord, isStringArray } from '@/lib/guards'
+import { readManifestGithub, type ManifestGithub } from '@/lib/manifest-github'
 
 /** Conventional filename at the repository root. */
 export const MANIFEST_FILENAME = '.cryptflare.json'
@@ -84,6 +85,8 @@ export type ProjectManifest = {
    * "leave this one file alone" without turning discovery off for the rest.
    */
   ignore?: string[]
+  /** Environments pushed to this repository's GitHub Actions secrets. See `./manifest-github.ts`. */
+  github?: ManifestGithub
   bindings: ManifestBinding[]
 }
 
@@ -208,6 +211,12 @@ export function parseManifest(raw: unknown): LoadedManifest {
   const ignore = ignoreRaw ?? []
   const id = optionalString(obj['id'], 'id')
   const org = optionalString(obj['org'], 'org')
+  let github: ManifestGithub | undefined
+  try {
+    github = readManifestGithub(obj['github'])
+  } catch (err) {
+    throw new ManifestError(errorMessage(err))
+  }
 
   const seen = new Set<string>()
   for (const b of bindings) {
@@ -228,6 +237,7 @@ export function parseManifest(raw: unknown): LoadedManifest {
     ...(defaultCapture ? { capture: defaultCapture } : {}),
     ...(autoDiscover !== undefined ? { autoDiscover } : {}),
     ...(ignore.length > 0 ? { ignore } : {}),
+    ...(github ? { github } : {}),
     bindings,
   }
 }
@@ -265,6 +275,7 @@ export function renderManifest(manifest: ProjectManifest): string {
   if (manifest.capture) out['capture'] = manifest.capture
   if (manifest.autoDiscover !== undefined) out['autoDiscover'] = manifest.autoDiscover
   if (manifest.ignore && manifest.ignore.length > 0) out['ignore'] = manifest.ignore
+  if (manifest.github) out['github'] = manifest.github
 
   out['bindings'] = manifest.bindings.map((b) => ({
     file: b.file,

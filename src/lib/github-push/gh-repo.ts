@@ -106,6 +106,36 @@ export function listEnvironments(repo: GitHubRepo, gh: GhRunner = runGh): string
     .filter(Boolean)
 }
 
+/**
+ * Creates the GitHub environments in `wanted` that the repository lacks, and
+ * returns their names. Refuses when one is missing and `create` is false, or
+ * when creating needs admin the signed-in gh user does not have.
+ */
+export function ensureGithubEnvironments(
+  repo: GitHubRepo,
+  wanted: string[],
+  create: boolean,
+  gh: GhRunner = runGh,
+): string[] {
+  if (wanted.length === 0) return []
+  const existing = new Set(listEnvironments(repo, gh).map((name) => name.toLowerCase()))
+  const missing = wanted.filter((name) => !existing.has(name.toLowerCase()))
+  if (missing.length === 0) return []
+  const where = `${repo.owner}/${repo.name}`
+  if (!create) {
+    throw new Error(
+      `${where} has no GitHub environment ${missing.join(', ')}. Create it, or drop --no-create-environments.`,
+    )
+  }
+  if (!repo.admin) {
+    throw new Error(
+      `${where} has no GitHub environment ${missing.join(', ')}, and creating one needs admin on the repository. Ask an admin, or create it in the repository settings.`,
+    )
+  }
+  for (const name of missing) createEnvironment(repo, name, gh)
+  return missing
+}
+
 /** Creates a GitHub environment with no protection rules. Needs admin on the repository. */
 export function createEnvironment(repo: GitHubRepo, name: string, gh: GhRunner = runGh): void {
   const result = gh([

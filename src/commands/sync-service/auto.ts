@@ -6,10 +6,16 @@ import { resolve } from 'node:path'
 import { Command } from 'commander'
 import chalk from 'chalk'
 import * as output from '@/lib/output'
-import { pendingRepositories } from '@/lib/auto-onboard'
+import { MAX_AUTO_ENV_FILES, pendingRepositories, type PendingRepository } from '@/lib/auto-onboard'
 import { loadRegistry, saveRegistry } from '@/lib/sync-registry'
 import { MANIFEST_FILENAME } from '@/lib/project-manifest'
 import { ONBOARD_RETRY_MS } from '@/commands/sync-service/options'
+
+const PENDING_LABEL: Record<PendingRepository['action'], string> = {
+  create: '(new: env files will be uploaded)',
+  adopt: '(has a manifest: files will be pulled)',
+  'too-many': `(more than ${MAX_AUTO_ENV_FILES} env files: skipped, set it up with cf sync init)`,
+}
 
 /** Repositories that failed to set up, and when each may be tried again. */
 const onboardRetryAt = new Map<string, number>()
@@ -68,6 +74,14 @@ export async function onboardPending(shouldStop: () => boolean = () => false): P
 
   for (const repo of pending) {
     if (shouldStop()) break
+    if (repo.action === 'too-many') {
+      const reason = `${repo.files ?? 0} env files, more than ${MAX_AUTO_ENV_FILES} set up without a person. Run cf sync init there to see and choose them.`
+      if (onboardReasonLogged.get(repo.path) !== reason) {
+        onboardReasonLogged.set(repo.path, reason)
+        output.printError(chalk.yellow(`[auto] not setting up ${repo.path}: ${reason}`))
+      }
+      continue
+    }
     const args = [
       'sync',
       'init',
@@ -194,9 +208,7 @@ asking again. Name only directories whose repositories are yours.`,
       } else {
         output.print(`  ${waiting.length} to set up on the next pass:`)
         for (const repo of waiting.slice(0, 20)) {
-          output.print(
-            `    ${repo.path} ${chalk.dim(repo.action === 'create' ? '(new: env files will be uploaded)' : '(has a manifest: files will be pulled)')}`,
-          )
+          output.print(`    ${repo.path} ${chalk.dim(PENDING_LABEL[repo.action])}`)
         }
         if (waiting.length > 20) output.print(chalk.dim(`    ...and ${waiting.length - 20} more`))
       }

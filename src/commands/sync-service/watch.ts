@@ -88,6 +88,8 @@ export const watchCommand = new Command('watch')
       const loggedSkips = new Set<string>()
       const reportDevice = createDeviceReporter()
       let backoffMs = baseIntervalMs
+      /** The last pass stopped early because the API kept answering 429 or 5xx. */
+      let overloaded = false
       let idlePasses = 0
       let authFailedPasses = 0
 
@@ -209,9 +211,21 @@ export const watchCommand = new Command('watch')
         // Fire and forget: the reporter throttles itself and never throws.
         void reportDevice(currentDeviceReport({ running: true, lastPass }))
 
-        if (summary.changed || summary.failures > 0) {
-          // Activity (or trouble) means poll tight again - a developer who just
-          // rotated a secret should not wait out a ten-minute backoff.
+        overloaded = summary.overloaded === true
+        if (overloaded) {
+          // The API is refusing load: back off hard, and set nothing up until
+          // it recovers. Polling faster here is what turns a slow API into a
+          // down one.
+          idlePasses = 0
+          backoffMs = Math.min(
+            Math.max(backoffMs, baseIntervalMs) * BACKOFF_MULTIPLIER,
+            BACKOFF_CEILING_MS,
+          )
+          nextOnboardAt = Math.max(nextOnboardAt, Date.now() + ONBOARD_INTERVAL_MS)
+        } else if (summary.changed) {
+          // Activity means poll tight again - a developer who just rotated a
+          // secret should not wait out a ten-minute backoff. A failure alone
+          // does not: it would poll a broken file at full rate forever.
           idlePasses = 0
           backoffMs = baseIntervalMs
         } else if (++idlePasses >= NO_CHANGE_GRACE) {
@@ -222,17 +236,22 @@ export const watchCommand = new Command('watch')
 
         const sleepMs = jittered(backoffMs)
         const edited = await new Promise<boolean>((resolveSleep) => {
-          const timer = setTimeout(() => resolveSleep(false), sleepMs)
-          const wake = (byEdit: boolean) => {
+          const onSignalWake = () => wake(false)
+          const timer = setTimeout(() => wake(false), sleepMs)
+          // Listeners are removed on every wake: added once per sleep and
+          // never removed, they piled up past Node's limit within hours.
+          function wake(byEdit: boolean) {
             clearTimeout(timer)
+            process.off('SIGTERM', onSignalWake)
+            process.off('SIGINT', onSignalWake)
             resolveSleep(byEdit)
           }
-          process.once('SIGTERM', () => wake(false))
-          process.once('SIGINT', () => wake(false))
+          process.once('SIGTERM', onSignalWake)
+          process.once('SIGINT', onSignalWake)
           void fileWake?.next().then(() => wake(true))
         })
         woken = edited
-        if (edited) {
+        if (edited && !overloaded) {
           // Someone is working in these files: poll tight again.
           idlePasses = 0
           backoffMs = baseIntervalMs

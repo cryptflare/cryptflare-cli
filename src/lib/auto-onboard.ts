@@ -15,7 +15,7 @@
  * `cf sync init --create --yes`, the same path a person would run by hand.
  */
 
-import { existsSync, readdirSync, type Dirent } from 'node:fs'
+import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { findEnvFiles } from '@/lib/discover'
@@ -49,8 +49,11 @@ export function findRepositories(
   const found: string[] = []
 
   const walk = (directory: string, depth: number) => {
-    if (existsSync(join(directory, '.git'))) {
-      found.push(directory)
+    const git = join(directory, '.git')
+    if (existsSync(git)) {
+      // A `.git` file, not a directory, is a worktree or submodule: a second
+      // checkout of a repository that is set up from its main checkout.
+      if (isDirectory(git)) found.push(directory)
       return
     }
     if (depth >= maxDepth) return
@@ -72,14 +75,26 @@ export function findRepositories(
   return found.sort()
 }
 
+/**
+ * The most env files a repository may have to be set up without anyone
+ * looking. Above it something is almost certainly wrong (copies, fixtures,
+ * generated trees), and setting it up would create an environment per file
+ * and poll each one every pass. Such a repository is reported and left for
+ * `cf sync init`, where a person sees the list first.
+ */
+export const MAX_AUTO_ENV_FILES = 12
+
 export type PendingRepository = {
   path: string
   /**
    * `adopt`: it already carries a manifest (a fresh clone) - pull its files
    * and register. `create`: it has env files and no manifest - write one,
-   * create the remote side, upload.
+   * create the remote side, upload. `too-many`: more than
+   * `MAX_AUTO_ENV_FILES` env files; reported, never set up automatically.
    */
-  action: 'adopt' | 'create'
+  action: 'adopt' | 'create' | 'too-many'
+  /** Env files found, for `create` and `too-many`. */
+  files?: number
 }
 
 /**
@@ -96,9 +111,22 @@ export function pendingRepositories(registry: SyncRegistry): PendingRepository[]
     for (const path of findRepositories(root)) {
       if (registered.has(path) || seen.has(path)) continue
       seen.add(path)
-      if (hasManifest(path)) pending.push({ path, action: 'adopt' })
-      else if (findEnvFiles(path).length > 0) pending.push({ path, action: 'create' })
+      if (hasManifest(path)) {
+        pending.push({ path, action: 'adopt' })
+        continue
+      }
+      const files = findEnvFiles(path).length
+      if (files > MAX_AUTO_ENV_FILES) pending.push({ path, action: 'too-many', files })
+      else if (files > 0) pending.push({ path, action: 'create', files })
     }
   }
   return pending
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
 }

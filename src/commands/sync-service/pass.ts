@@ -142,6 +142,8 @@ type PassSummary = {
   /** Files whose new keys were not uploaded because the plan's secret limit is reached. */
   planLimited: number
   changed: boolean
+  /** The pass stopped early because the API kept answering 429 or 5xx. */
+  overloaded?: boolean
   /** The first binding failure as a short code, for the device report. Never the message. */
   errorCode?: DeviceErrorCode | undefined
 }
@@ -173,6 +175,12 @@ async function askWhichToCreate(label: string, keys: string[]): Promise<string[]
  */
 const captureBlockedUntil = new Map<string, number>()
 
+/** Files whose environment answered 404, and when to look again. */
+const missingUntil = new Map<string, number>()
+
+/** Consecutive 429 / 5xx answers after which a pass stops. */
+export const OVERLOAD_LIMIT = 3
+
 export async function runPass(opts: PassOptions): Promise<PassSummary> {
   const projects = opts.projects ?? selectProjects(opts.projectId)
   const summary: PassSummary = {
@@ -195,7 +203,11 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
 
   const canAsk = Boolean(opts.interactive) && Boolean(process.stdin.isTTY)
 
-  for (const project of projects) {
+  // Consecutive 429 / 5xx answers. Past OVERLOAD_LIMIT the pass stops: going
+  // on only adds load to an API that is already refusing it.
+  let overloadedInARow = 0
+
+  projectLoop: for (const project of projects) {
     const manifestCapture = loadManifestCapture(project)
 
     // Two files in one environment would overwrite each other on every pass.
@@ -213,6 +225,9 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
     for (const binding of project.bindings) {
       if (collided.has(binding.file)) continue
       const label = `${project.id}/${binding.file}`
+      // An environment that does not exist will not appear by asking every
+      // minute. Looked at again hourly; `cf sync run` always looks.
+      if (!opts.interactive && (missingUntil.get(label) ?? 0) > Date.now()) continue
       summary.bindings++
       const captureBlocked = (captureBlockedUntil.get(label) ?? 0) > Date.now()
       try {
@@ -242,6 +257,8 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
         summary.failures += result.failed.length > 0 ? 1 : 0
         summary.conflicts += result.conflicts.length
         summary.changed ||= result.changed
+        overloadedInARow = 0
+        missingUntil.delete(label)
         logResult(label, bindingFilePath(project, binding), result, opts)
       } catch (err) {
         if (isPlanLimitError(err)) {
@@ -263,10 +280,25 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
         }
         summary.failures++
         summary.errorCode ??= classifyError(err)
-        if (errorStatus(err) === 401) summary.authFailures++
+        const status = errorStatus(err)
+        if (status === 401) summary.authFailures++
+        if (status === 404) missingUntil.set(label, Date.now() + ONBOARD_RETRY_MS)
         // One unreachable workspace must not stop the other projects. Log and
         // carry on; the next pass retries from the same baseline.
         output.printError(chalk.red(`[${label}] ${errorMessage(err)}`))
+        if (status === 429 || (status !== undefined && status >= 500)) {
+          if (++overloadedInARow >= OVERLOAD_LIMIT) {
+            summary.overloaded = true
+            output.printError(
+              chalk.yellow(
+                `[sync] the API answered ${status} ${OVERLOAD_LIMIT} times in a row; stopping this pass and backing off.`,
+              ),
+            )
+            break projectLoop
+          }
+        } else {
+          overloadedInARow = 0
+        }
       }
     }
   }

@@ -177,6 +177,8 @@ afterEach(() => {
 describe('tool set', () => {
   it('offers no tool that reveals a value', () => {
     expect([...tools.keys()].sort()).toEqual([
+      'github_connect',
+      'github_status',
       'project_status',
       'secret_capture',
       'secret_generate',

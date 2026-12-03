@@ -9,7 +9,12 @@ import type { CryptFlare } from '@cryptflare/sdk'
 import { buildManifest, planBindings } from '@/lib/discover'
 import { MANIFEST_FILENAME, loadManifest, writeManifest } from '@/lib/project-manifest'
 import { newScopeCache } from '@/lib/provision'
-import { REDISCOVER_RETRY_MS, findNewBindings, rediscoverProjects } from '@/lib/rediscover'
+import {
+  MAX_NEW_FILES_AT_ONCE,
+  REDISCOVER_RETRY_MS,
+  findNewBindings,
+  rediscoverProjects,
+} from '@/lib/rediscover'
 import {
   loadRegistry,
   saveRegistry,
@@ -209,6 +214,22 @@ describe('findNewBindings', () => {
 })
 
 describe('rediscoverProjects', () => {
+  it('binds nothing when too many new env files appear at once', async () => {
+    const project = setUp(['.env'])
+    touch(...Array.from({ length: MAX_NEW_FILES_AT_ONCE + 1 }, (_, i) => `apps/a${i}/.env`))
+    const { client, calls } = fakeClient()
+
+    const [report] = await rediscoverProjects(client, [project], {
+      registryPath,
+      scopeCache: newScopeCache(),
+    })
+
+    expect(report?.tooMany).toBe(MAX_NEW_FILES_AT_ONCE + 1)
+    expect(report?.added).toEqual([])
+    expect(calls.environmentCreates).toBe(0)
+    expect(loadManifest(repo).bindings).toHaveLength(1)
+  })
+
   it('creates the environment, appends the binding and registers it', async () => {
     const project = setUp(['.env'])
     touch('apps/worker/.dev.vars')

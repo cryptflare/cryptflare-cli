@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { findRepositories, pendingRepositories } from '@/lib/auto-onboard'
+import { findRepositories, MAX_AUTO_ENV_FILES, pendingRepositories } from '@/lib/auto-onboard'
 import { MANIFEST_FILENAME } from '@/lib/project-manifest'
 import { parseRegistry, type SyncRegistry } from '@/lib/sync-registry'
 
@@ -72,7 +72,24 @@ describe('pendingRepositories', () => {
 
   it('creates for a repository with env files and no manifest', () => {
     const path = repo('alpha', ['.env', 'apps/api/.dev.vars'])
-    expect(pendingRepositories(registry())).toEqual([{ path, action: 'create' }])
+    expect(pendingRepositories(registry())).toEqual([{ path, action: 'create', files: 2 }])
+  })
+
+  it('never sets up a git worktree, a second checkout of a repository', () => {
+    const dir = join(root, 'alpha-worktree')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '.git'), 'gitdir: /code/alpha/.git/worktrees/alpha-worktree\n')
+    writeFileSync(join(dir, '.env'), 'KEY=value\n')
+    expect(findRepositories(root)).toEqual([])
+    expect(pendingRepositories(registry())).toEqual([])
+  })
+
+  it('reports, and does not set up, a repository with too many env files', () => {
+    const files = Array.from({ length: MAX_AUTO_ENV_FILES + 1 }, (_, i) => `apps/a${i}/.env`)
+    const path = repo('big', files)
+    expect(pendingRepositories(registry())).toEqual([
+      { path, action: 'too-many', files: MAX_AUTO_ENV_FILES + 1 },
+    ])
   })
 
   it('adopts a repository that already carries a manifest, such as a fresh clone', () => {
@@ -117,7 +134,7 @@ describe('pendingRepositories', () => {
   it('lists a repository once when two roots both contain it', () => {
     const path = repo('org/alpha', ['.env'])
     expect(pendingRepositories(registry({ roots: [root, join(root, 'org')] }))).toEqual([
-      { path, action: 'create' },
+      { path, action: 'create', files: 1 },
     ])
   })
 })

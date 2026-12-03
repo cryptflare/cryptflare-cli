@@ -39,6 +39,7 @@ import {
 } from '@/lib/sync-registry'
 import type { SyncState } from '@/lib/sync-state'
 
+import { githubTools, type GithubToolDeps } from '@/lib/mcp/github-tool'
 import type { McpTool } from '@/lib/mcp/protocol'
 import { resolveLocalProject, selectBinding } from '@/lib/mcp/project'
 import { errorMessage, isStringArray } from '@/lib/guards'
@@ -51,7 +52,7 @@ export type ToolDeps = {
   loadRegistry: () => SyncRegistry
   loadState: () => SyncState
   saveState: (state: SyncState) => void
-}
+} & Pick<GithubToolDeps, 'gh' | 'git'>
 
 type Args = Record<string, unknown>
 
@@ -369,6 +370,7 @@ export function buildTools(deps: ToolDeps): McpTool[] {
         }
       },
     },
+    ...githubTools(deps),
   ]
 }
 
@@ -378,5 +380,6 @@ export const SERVER_INSTRUCTIONS = [
   'To create a secret nobody has to read (session secret, signing key), call secret_generate.',
   'When the user pastes a real credential into an env file, call secret_capture so it is stored - do not copy the value anywhere yourself.',
   'To fill in .env on a fresh checkout, or after secrets changed, call secrets_sync.',
+  "To push this repository's secrets to its GitHub Actions secrets, call github_status, then github_connect.",
   'Never print, echo, log or commit a secret value, and never ask the user to paste one into the chat.',
 ].join(' ')
