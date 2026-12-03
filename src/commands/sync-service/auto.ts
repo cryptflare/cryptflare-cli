@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { Command } from 'commander'
 import chalk from 'chalk'
 import * as output from '@/lib/output'
+import { confirmDestructive } from '@/lib/confirm'
 import { MAX_AUTO_ENV_FILES, pendingRepositories, type PendingRepository } from '@/lib/auto-onboard'
 import { loadRegistry, saveRegistry } from '@/lib/sync-registry'
 import { MANIFEST_FILENAME } from '@/lib/project-manifest'
@@ -16,6 +17,9 @@ const PENDING_LABEL: Record<PendingRepository['action'], string> = {
   adopt: '(has a manifest: files will be pulled)',
   'too-many': `(more than ${MAX_AUTO_ENV_FILES} env files: skipped, set it up with cf sync init)`,
 }
+
+/** Most repositories the preview lists by name before it counts the rest. */
+const PREVIEW_LIMIT = 20
 
 /** Repositories that failed to set up, and when each may be tried again. */
 const onboardRetryAt = new Map<string, number>()
@@ -146,6 +150,7 @@ export const autoCommand = new Command('auto')
     '--remove',
     'Stop setting up repositories under this directory (already set up projects are kept)',
   )
+  .option('-y, --yes', 'Upload without asking, after the preview (needed without a terminal)')
   .addHelpText(
     'after',
     `
@@ -159,10 +164,13 @@ After that there is nothing to run per project. Any git repository under
 workspace, and its files uploaded and kept in sync. A fresh clone that already
 has a ${MANIFEST_FILENAME} gets its env files pulled.
 
-This uploads the env files of every repository under the directory without
-asking again. Name only directories whose repositories are yours.`,
+Before anything is uploaded it lists the repositories it would set up and
+asks. Without a terminal it shows the list and stops unless you pass --yes.
+Once you confirm, repositories that appear under the directory later are
+set up without asking again. Name only directories whose repositories are
+yours.`,
   )
-  .action((directory: string | undefined, opts) => {
+  .action(async (directory: string | undefined, opts: { remove?: boolean; yes?: boolean }) => {
     try {
       const registry = loadRegistry()
       const roots = new Set(registry.roots ?? [])
@@ -198,20 +206,32 @@ asking again. Name only directories whose repositories are yours.`,
       if (!existsSync(root)) throw new Error(`Directory not found: ${root}`)
       roots.add(root)
       const next = { ...registry, roots: [...roots] }
-      saveRegistry(next)
 
+      // Preview first: nothing is saved, so nothing is uploaded, until the
+      // person has seen which repositories would send their env files.
       const waiting = pendingRepositories(next)
-      output.success(`Repositories under ${chalk.bold(root)} are now set up automatically.`)
-      output.print()
       if (waiting.length === 0) {
         output.print(chalk.dim('  Nothing to set up right now.'))
       } else {
-        output.print(`  ${waiting.length} to set up on the next pass:`)
-        for (const repo of waiting.slice(0, 20)) {
+        output.print(`  ${waiting.length} to set up under ${chalk.bold(root)}:`)
+        for (const repo of waiting.slice(0, PREVIEW_LIMIT)) {
           output.print(`    ${repo.path} ${chalk.dim(PENDING_LABEL[repo.action])}`)
         }
-        if (waiting.length > 20) output.print(chalk.dim(`    ...and ${waiting.length - 20} more`))
+        if (waiting.length > PREVIEW_LIMIT) {
+          output.print(chalk.dim(`    ...and ${waiting.length - PREVIEW_LIMIT} more`))
+        }
       }
+      output.print()
+      const uploads = waiting.filter((repo) => repo.action === 'create').length
+      if (uploads > 0) {
+        await confirmDestructive({
+          message: `Upload the env files of ${uploads} repositor${uploads === 1 ? 'y' : 'ies'} to CryptFlare, each into a new workspace, and keep them in sync?`,
+          assumeYes: opts.yes,
+        })
+      }
+
+      saveRegistry(next)
+      output.success(`Repositories under ${chalk.bold(root)} are now set up automatically.`)
       output.print()
       output.print(`  Do it now:        ${chalk.cyan('cf sync run')}`)
       output.print(`  Keep it running:  ${chalk.cyan('cf sync install-service --enable')}`)

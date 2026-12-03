@@ -1,5 +1,11 @@
 # @cryptflare/cli
 
+## 0.14.0
+
+### Minor Changes
+
+- e63e827: Ask before `cf sync auto <directory>` uploads any env file. The command lists the repositories it would set up and saves the directory only once you confirm, so the service uploads nothing before then. Without a terminal it shows the list and exits 1 unless you pass `--yes`.
+
 ## 0.13.1
 
 ### Patch Changes
