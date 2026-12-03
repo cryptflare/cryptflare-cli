@@ -38,16 +38,31 @@ describe('renderUnit', () => {
     expect(unit).toContain('--project app')
   })
 
-  it('restarts on failure but caps restart storms', () => {
+  it('restarts on failure, with the restart cap in [Unit] where systemd reads it', () => {
     const unit = renderUnit({ interval: 60, pullOnly: false })
     expect(unit).toContain('Restart=always')
-    expect(unit).toMatch(/StartLimitBurst=\d+/)
+    const [unitSection, serviceSection] = unit.split('[Service]')
+    expect(unitSection).toMatch(/StartLimitBurst=\d+/)
+    expect(unitSection).toMatch(/StartLimitIntervalSec=\d+/)
+    expect(serviceSection).not.toContain('StartLimit')
   })
 
-  it('keeps $HOME writable, since writing .env files is the entire job', () => {
+  it('uses only hardening an unprivileged user manager can apply', () => {
     const unit = renderUnit({ interval: 60, pullOnly: false })
-    expect(unit).toContain('ProtectHome=read-write')
     expect(unit).toContain('NoNewPrivileges=yes')
+    // Each of these made a user unit fail to start on some machine
+    // (218/CAPABILITIES on systemd 249 under WSL) or is not a valid value.
+    for (const option of [
+      'ProtectKernelModules',
+      'ProtectKernelTunables',
+      'ProtectControlGroups',
+      'ProtectSystem',
+      'ProtectHome',
+      'PrivateTmp',
+      'CapabilityBoundingSet',
+    ]) {
+      expect(unit).not.toContain(`${option}=`)
+    }
     // V8 needs writable-executable pages; asserting it stays absent stops a
     // well-meaning hardening pass from adding it and breaking the service.
     expect(unit).not.toContain('MemoryDenyWriteExecute=yes')

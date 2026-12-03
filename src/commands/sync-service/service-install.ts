@@ -10,6 +10,7 @@ import { currentDeviceReport, reportDeviceSafely } from '@/lib/device-report'
 import * as output from '@/lib/output'
 import { launchdLogPath, launchdPlistPath, renderLaunchdPlist } from '@/lib/service/launchd'
 import { systemdUnitPath, type ServiceSpec } from '@/lib/service/spec'
+import { renderUnitFor, unitState } from '@/lib/service/systemd'
 import {
   quoteWindowsArg,
   renderWindowsLauncher,
@@ -19,20 +20,9 @@ import {
   windowsLogPath,
 } from '@/lib/service/windows'
 import { getRegistryPath } from '@/lib/sync-registry'
-import {
-  DEFAULT_INTERVAL_S,
-  EXIT_NEEDS_LOGIN,
-  MIN_INTERVAL_S,
-  SERVICE_NAME,
-} from '@/commands/sync-service/options'
-import { BRAND } from '../../_vendored/brand'
+import { DEFAULT_INTERVAL_S, MIN_INTERVAL_S, SERVICE_NAME } from '@/commands/sync-service/options'
 
-/**
- * Renders a systemd **user** unit, not a system unit. The service needs the
- * caller's `~/.config/cryptflare` credentials and writes into the caller's
- * project directories, so running it as root would mean either copying the
- * token somewhere more privileged or writing files as the wrong owner.
- */
+/** Renders the systemd user unit; the text itself lives in `lib/service/systemd`. */
 export function renderUnit(opts: {
   interval: number
   pullOnly: boolean
@@ -46,47 +36,26 @@ export function renderUnit(opts: {
   const args = ['sync', 'watch', '--interval', String(opts.interval)]
   if (opts.pullOnly) args.push('--pull-only')
   if (opts.project) args.push('--project', opts.project)
+  return renderUnitFor(`${process.execPath} ${cliPath} ${args.join(' ')}`)
+}
 
-  return `[Unit]
-Description=CryptFlare secret sync
-Documentation=${BRAND.urls.docs}/cli
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=${process.execPath} ${cliPath} ${args.join(' ')}
-Restart=always
-RestartSec=15
-# 78 is "login required": the saved token was refused. Restarting cannot fix
-# that, so stay stopped until someone logs in again.
-RestartPreventExitStatus=${EXIT_NEEDS_LOGIN}
-# Optional 0600 file holding CF_TOKEN, so a dedicated scoped token for the
-# service never has to live in this world-readable unit. The leading dash makes
-# it optional - without it the service falls back to the CLI's saved login.
-EnvironmentFile=-%h/.config/cryptflare/service.env
-# Cap restart storms: if the loop cannot stay up, stop rather than hammer the
-# API for a fortnight while nobody is watching.
-StartLimitIntervalSec=300
-StartLimitBurst=5
-Environment=NODE_ENV=production
-
-# Hardening. ProtectHome stays read-write because the whole job is writing
-# .env files under $HOME; MemoryDenyWriteExecute stays off because V8 JITs.
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=read-write
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictSUIDSGID=yes
-RestrictRealtime=yes
-LockPersonality=yes
-
-[Install]
-WantedBy=default.target
-`
+/**
+ * A unit can be written, enabled and "started" and still die on its first
+ * exec. Look again a few seconds later, so a service that cannot run is
+ * reported while someone is watching instead of restarting unseen.
+ */
+function confirmRunning(): void {
+  execFileSync('sleep', ['5'])
+  const state = unitState()
+  if (state === 'active') {
+    output.success('Service enabled and running.')
+    return
+  }
+  runTool('journalctl', ['--user', '-u', SERVICE_NAME, '-n', '15', '--no-pager'])
+  throw new Error(
+    `The service was started but is ${state}. The journal above says why; ` +
+      `\`systemctl --user status ${SERVICE_NAME}\` shows more.`,
+  )
 }
 
 /** Runs a system tool, passing its output through. */
@@ -161,7 +130,7 @@ function installSystemd(spec: ServiceSpec, opts: { enable?: boolean; print?: boo
     } catch {
       output.warn('Could not enable linger automatically. Run: sudo loginctl enable-linger $USER')
     }
-    output.success('Service enabled and started.')
+    confirmRunning()
   } else {
     output.print()
     output.print('  Next:')

@@ -1,6 +1,6 @@
 /** `cf sync auto` - automatic setup of repositories under the named roots. */
 
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Command } from 'commander'
@@ -34,13 +34,40 @@ function isRegisteredPath(path: string): boolean {
   }
 }
 
-export function onboardPending(): number {
+type ChildResult = { status: number | null; stdout: string; stderr: string }
+
+/**
+ * Runs one child to completion without blocking the event loop. With
+ * `spawnSync` a first pass over dozens of repositories held the loop for
+ * minutes, so the SIGTERM handler never ran and systemd had to SIGKILL the
+ * service, possibly in the middle of writing an env file.
+ */
+function runChild(args: string[]): Promise<ChildResult> {
+  return new Promise((resolveChild) => {
+    const child = spawn(process.execPath, [process.argv[1] ?? 'cf', ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf-8').on('data', (chunk: string) => (stdout += chunk))
+    child.stderr.setEncoding('utf-8').on('data', (chunk: string) => (stderr += chunk))
+    child.on('error', (err) => resolveChild({ status: null, stdout, stderr: err.message }))
+    child.on('close', (status) => resolveChild({ status, stdout, stderr }))
+  })
+}
+
+/**
+ * @param shouldStop checked before each repository, so a stop request waits
+ *   for at most the one setup already running.
+ */
+export async function onboardPending(shouldStop: () => boolean = () => false): Promise<number> {
   const pending = pendingRepositories(loadRegistry()).filter(
     (repo) => (onboardRetryAt.get(repo.path) ?? 0) <= Date.now(),
   )
   let done = 0
 
   for (const repo of pending) {
+    if (shouldStop()) break
     const args = [
       'sync',
       'init',
@@ -48,10 +75,7 @@ export function onboardPending(): number {
       '--yes',
       ...(repo.action === 'create' ? ['--create'] : []),
     ]
-    const result = spawnSync(process.execPath, [process.argv[1] ?? 'cf', ...args], {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const result = await runChild(args)
 
     // The last line the child printed is its summary or its error. Its
     // output never holds a secret value, but only that one line is repeated.

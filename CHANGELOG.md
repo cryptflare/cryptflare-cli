@@ -1,5 +1,11 @@
 # @cryptflare/cli
 
+## 0.12.1
+
+### Patch Changes
+
+- 79d6250: The `cf sync` background service now starts on every Linux machine. The systemd unit dropped hardening options a user service cannot apply (on systemd 249 under WSL every start failed with `218/CAPABILITIES`), and its restart cap moved to `[Unit]` where systemd reads it. A unit written by an older CLI is rewritten and restarted the next time any `cf` command runs, so no reinstall is needed. `cf sync install-service --enable` now checks the service is still running a few seconds after it starts. Stopping the service no longer waits for every pending repository setup to finish.
+
 ## 0.12.0
 
 ### Minor Changes

@@ -64,7 +64,7 @@ export const runCommand = new Command('run')
 
       // New repositories under the automatic directories are set up first,
       // so this same pass already syncs them.
-      if (!opts.dryRun && !opts.pullOnly && !opts.project) onboardPending()
+      if (!opts.dryRun && !opts.pullOnly && !opts.project) await onboardPending()
       // And new env files in repositories that are already set up.
       if (!opts.dryRun && !opts.pullOnly) await rediscover(selectProjects(opts.project))
 

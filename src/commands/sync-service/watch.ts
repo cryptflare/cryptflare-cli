@@ -142,7 +142,7 @@ export const watchCommand = new Command('watch')
 
           if (current.roots.length > 0 && Date.now() >= nextOnboardAt) {
             nextOnboardAt = Date.now() + ONBOARD_INTERVAL_MS
-            if (onboardPending() > 0) current = readRegistry() ?? current
+            if ((await onboardPending(() => stop)) > 0) current = readRegistry() ?? current
           }
 
           if (

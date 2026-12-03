@@ -29,6 +29,8 @@ import { mcpCommand } from '@/commands/mcp'
 import { dynamicCommand } from '@/commands/dynamic'
 import { githubCommand } from '@/commands/github'
 import { EXIT_CODES } from '@/lib/exit-codes'
+import * as output from '@/lib/output'
+import { repairInstalledUnit } from '@/lib/service/systemd'
 import { VERSION } from '@/version'
 
 const program = new Command()
@@ -106,5 +108,14 @@ function exitUsageOnParseErrors(cmd: Command): void {
   cmd.commands.forEach(exitUsageOnParseErrors)
 }
 exitUsageOnParseErrors(program)
+
+// A background service installed by an older CLI may be one that cannot run
+// (see lib/service/systemd). Bring it up to date before any command, so every
+// machine heals the next time `cf` is used, not only after a reinstall.
+if (process.platform === 'linux') {
+  program.hook('preAction', () => {
+    repairInstalledUnit({ warn: (message) => output.info(message) })
+  })
+}
 
 program.parse()
