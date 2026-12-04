@@ -11,8 +11,15 @@ import { isPlanLimitError, upgradeHint } from '@/lib/plan-allowance'
 import { loadManifestCapture, resolveCapture } from '@/lib/sync-capture'
 import {
   applyPlan,
+  bindingUnchanged,
   countActionable,
+  fetchMarkers,
+  forgetBinding,
   planBinding,
+  rememberBinding,
+  scopeFor,
+  scopesOf,
+  startFullPassIfDue,
   type ApplyResult,
   type BindingPlan,
   type SyncAction,
@@ -215,6 +222,13 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
   let overloadedInARow = 0
   let overloadedInPass = 0
 
+  // The service asks once a pass which environments changed, and plans only
+  // bindings whose environment or local file moved. `cf sync run` and dry
+  // runs always plan everything, and so does one pass every 15 minutes.
+  const watching = !opts.interactive && !opts.dryRun
+  const fullPass = watching ? startFullPassIfDue() : true
+  const markers = watching ? await fetchMarkers(client, scopesOf(projects)) : null
+
   projectLoop: for (const project of projects) {
     const manifestCapture = loadManifestCapture(project)
 
@@ -239,6 +253,10 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
       summary.bindings++
       const captureBlocked = (captureBlockedUntil.get(label) ?? 0) > Date.now()
       try {
+        const scope = scopeFor(project, binding)
+        const filePath = bindingFilePath(project, binding)
+        if (!fullPass && bindingUnchanged(label, scope, filePath, markers)) continue
+
         // A dry run reports; it must not consume the reveal budget the real
         // pass needs, so first-contact keys come back as `needs-compare`.
         const plan = await planBinding(client, project, binding, state, {
@@ -267,8 +285,12 @@ export async function runPass(opts: PassOptions): Promise<PassSummary> {
         summary.changed ||= result.changed
         overloadedInARow = 0
         missingUntil.delete(label)
-        logResult(label, bindingFilePath(project, binding), result, opts)
+        if (result.conflicts.length === 0 && result.failed.length === 0)
+          rememberBinding(label, scope, filePath, markers)
+        else forgetBinding(label)
+        logResult(label, filePath, result, opts)
       } catch (err) {
+        forgetBinding(label)
         if (isPlanLimitError(err)) {
           // Asking again every minute cannot succeed and buries the log.
           // Say it once, sync the rest of this file as usual, and try the

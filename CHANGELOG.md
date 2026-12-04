@@ -1,5 +1,18 @@
 # @cryptflare/cli
 
+## 0.15.0
+
+### Minor Changes
+
+- b349392: `cf sync` asks once a pass which environments changed and lists the secrets of only those, instead of listing every bound environment on every pass. One machine watching many repositories now sends a fraction of the requests it did. A full pass still runs every 15 minutes, and `cf sync run` always checks everything.
+
+  The SDK adds `client.environments.markers({ environments })`, which returns a change marker for up to 100 environments in one call (`POST /v1/organisations/:org/secret-markers`).
+
+### Patch Changes
+
+- Updated dependencies [b349392]
+  - @cryptflare/sdk@1.5.0
+
 ## 0.14.0
 
 ### Minor Changes
