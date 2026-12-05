@@ -88,14 +88,12 @@ committed ${MANIFEST_FILENAME}, use:
 
       // 5. Done ------------------------------------------------------------
       output.print()
-      output.print(chalk.bold('  All set.'))
-      output.print(chalk.dim(`  Saved to ${getConfigPath()}`))
-      output.print()
-      output.print('  Try:')
-      output.print(`    ${chalk.cyan('cf secret list')}`)
-      output.print(`    ${chalk.cyan('cf whoami')}`)
-      output.print(`    ${chalk.cyan('cf doctor')}`)
-      output.print()
+      output.print(`  ${chalk.bold('All set.')} ${chalk.dim(`Saved to ${getConfigPath()}`)}`)
+      output.next([
+        ['cf secret list', 'List the secrets of the default environment'],
+        ['cf secret set KEY', 'Store a secret (the value is asked for, hidden)'],
+        ['cf run -- npm start', 'Run a command with the secrets as env vars'],
+      ])
     } catch (err) {
       output.handleError(err)
     }

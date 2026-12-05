@@ -56,6 +56,7 @@ export async function confirmDestructive(options: ConfirmOptions): Promise<void>
     process.exit(1)
   }
 
+  output.print()
   output.print(chalk.yellow('!') + ` ${message}`)
 
   if (requireTyped) {

@@ -47,6 +47,9 @@ workspaceCommand
 
       if (opts.json) return output.json(data)
       output.success(`Created workspace ${chalk.bold(data.name)} (${data.slug})`)
+      output.next([
+        [`cf environment create -n development -w ${data.slug}`, 'Add its first environment'],
+      ])
     } catch (err) {
       output.handleError(err)
     }

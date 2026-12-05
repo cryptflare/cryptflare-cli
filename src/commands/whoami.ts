@@ -1,8 +1,8 @@
 import { Command } from 'commander'
-import chalk from 'chalk'
 import { getClient } from '@/lib/api'
 import { getOrg, getConfigPath, getDefault } from '@/lib/config'
 import * as output from '@/lib/output'
+import { command, fields, hintLine, indent, planBadge, tone, type Field } from '@/lib/ui'
 
 export const whoamiCommand = new Command('whoami')
   .description('Show current authentication, organisation, and plan details')
@@ -32,52 +32,51 @@ export const whoamiCommand = new Command('whoami')
         })
       }
 
+      const section = (title: string, rows: Field[]) => {
+        output.print(`  ${tone.strong(title)}`)
+        output.printLines(indent(fields(rows), 4))
+        output.print()
+      }
+
       output.print()
-      output.print(chalk.bold('  User'))
-      output.print(`  ${chalk.dim('Name:')}     ${user.name ?? chalk.dim('(not set)')}`)
-      output.print(`  ${chalk.dim('Email:')}    ${user.email}`)
-      output.print(`  ${chalk.dim('ID:')}       ${chalk.dim(user.id)}`)
-      output.print()
+      section('User', [
+        ['Name', user.name ?? tone.muted('(not set)')],
+        ['Email', user.email],
+        ['ID', tone.muted(user.id)],
+      ])
 
       if (activeOrg) {
-        output.print(chalk.bold('  Organisation'))
-        output.print(`  ${chalk.dim('Name:')}     ${activeOrg.name}`)
-        output.print(`  ${chalk.dim('Plan:')}     ${planBadge(activeOrg.plan)}`)
-        output.print(`  ${chalk.dim('Role:')}     ${activeOrg.role}`)
         // `dataRegion` is sent by the API but not yet declared in the shared
         // MeResponseSchema, so read it defensively instead of casting.
         const region =
           'dataRegion' in activeOrg && typeof activeOrg.dataRegion === 'string'
             ? activeOrg.dataRegion
-            : chalk.dim('(unknown)')
-        output.print(`  ${chalk.dim('Region:')}   ${region}`)
-        output.print(`  ${chalk.dim('ID:')}       ${chalk.dim(activeOrg.id)}`)
-        output.print()
+            : tone.muted('(unknown)')
+        section('Organisation', [
+          ['Name', `${activeOrg.name}  ${planBadge(activeOrg.plan)}`],
+          ['Role', activeOrg.role],
+          ['Region', region],
+          ['ID', tone.muted(activeOrg.id)],
+        ])
       }
 
       const ws = getDefault('workspace')
       const env = getDefault('environment')
       if (ws || env) {
-        output.print(chalk.bold('  Defaults'))
-        if (ws) output.print(`  ${chalk.dim('Workspace:')}   ${ws}`)
-        if (env) output.print(`  ${chalk.dim('Environment:')} ${env}`)
+        section('Defaults', [
+          ['Workspace', ws ?? tone.muted('(not set)')],
+          ['Environment', env ?? tone.muted('(not set)')],
+        ])
+      } else {
+        output.print(
+          `  ${hintLine(`${command('cf init')} picks a default workspace and environment`)}`,
+        )
         output.print()
       }
 
-      output.print(chalk.dim(`  Config: ${getConfigPath()}`))
+      output.print(tone.muted(`  Config: ${getConfigPath()}`))
       output.print()
     } catch (err) {
       output.handleError(err)
     }
   })
-
-function planBadge(plan: string): string {
-  switch (plan) {
-    case 'team':
-      return chalk.bgMagenta.white(` ${plan.toUpperCase()} `)
-    case 'pro':
-      return chalk.bgBlue.white(` ${plan.toUpperCase()} `)
-    default:
-      return chalk.bgGray.white(` ${plan.toUpperCase()} `)
-  }
-}

@@ -24,7 +24,7 @@ export function start(text: string): void {
     active.text = text
     return
   }
-  active = ora({ text, stream: process.stderr }).start()
+  active = ora({ text, stream: process.stderr, color: 'blue' }).start()
 }
 
 /**

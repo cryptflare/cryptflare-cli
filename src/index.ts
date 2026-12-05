@@ -28,7 +28,9 @@ import { importCommand } from '@/commands/import'
 import { mcpCommand } from '@/commands/mcp'
 import { dynamicCommand } from '@/commands/dynamic'
 import { githubCommand } from '@/commands/github'
+import { getToken } from '@/lib/config'
 import { EXIT_CODES } from '@/lib/exit-codes'
+import { applyHelpStyle, welcomeLines } from '@/lib/help'
 import * as output from '@/lib/output'
 import { repairInstalledUnit } from '@/lib/service/systemd'
 import { VERSION } from '@/version'
@@ -108,6 +110,7 @@ function exitUsageOnParseErrors(cmd: Command): void {
   cmd.commands.forEach(exitUsageOnParseErrors)
 }
 exitUsageOnParseErrors(program)
+applyHelpStyle(program, VERSION)
 
 // A background service installed by an older CLI may be one that cannot run
 // (see lib/service/systemd). Bring it up to date before any command, so every
@@ -118,4 +121,11 @@ if (process.platform === 'linux') {
   })
 }
 
-program.parse()
+// Bare `cf` is someone finding their feet: a short welcome, not the full
+// command list as an error.
+const FIRST_ARGUMENT_INDEX = 2
+if (process.argv.length <= FIRST_ARGUMENT_INDEX) {
+  output.printLines(welcomeLines({ version: VERSION, isSignedIn: Boolean(getToken()) }))
+} else {
+  program.parse()
+}

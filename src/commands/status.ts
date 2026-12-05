@@ -1,24 +1,10 @@
 import { Command } from 'commander'
-import chalk from 'chalk'
 
 import { getClient } from '@/lib/api'
 import { resolveOrg } from '@/lib/resolve'
 import { requirePermission } from '@/lib/permissions'
 import * as output from '@/lib/output'
-
-function usageBar(current: number, limit: number, width = 20): string {
-  if (limit === -1) return chalk.dim('unlimited')
-  const pct = limit > 0 ? Math.min(current / limit, 1) : 0
-  const filled = Math.round(pct * width)
-  const empty = width - filled
-  const bar =
-    pct >= 0.8
-      ? chalk.red('█'.repeat(filled))
-      : pct >= 0.5
-        ? chalk.yellow('█'.repeat(filled))
-        : chalk.green('█'.repeat(filled))
-  return `${bar}${chalk.dim('░'.repeat(empty))} ${current}/${limit}`
-}
+import { fields, indent, planBadge, tone, usageBar, type Field } from '@/lib/ui'
 
 export const statusCommand = new Command('status')
   .description('Show organisation status, plan usage, and limits')
@@ -36,47 +22,29 @@ export const statusCommand = new Command('status')
 
       if (opts.json) return output.json(sub)
 
-      output.print()
-      output.print(chalk.bold('  Organisation Status'))
-      output.print()
-      output.print(
-        `  ${chalk.dim('Plan:')}    ${planBadge(sub.plan)} ${sub.status === 'cancelling' ? chalk.yellow('(cancelling)') : ''}`,
-      )
+      const cancelling = sub.status === 'cancelling' ? `  ${tone.warn('cancelling')}` : ''
+      const plan: Field[] = [['Plan', `${planBadge(sub.plan)}${cancelling}`]]
       if (sub.currentPeriodEnd) {
-        output.print(
-          `  ${chalk.dim('Renews:')}  ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`,
-        )
+        const label = sub.status === 'cancelling' ? 'Ends' : 'Renews'
+        plan.push([label, new Date(sub.currentPeriodEnd).toLocaleDateString()])
       }
-      output.print()
-      output.print(chalk.bold('  Resource Usage'))
-      output.print()
 
-      const rows: Array<[string, number, number]> = [
-        ['Secrets', sub.usage.secrets ?? 0, sub.limits.secrets ?? 0],
-        ['Workspaces', sub.usage.workspaces ?? 0, sub.limits.workspaces ?? 0],
-        ['Environments', sub.usage.environments ?? 0, sub.limits.environments ?? 0],
-        ['Members', sub.usage.members ?? 0, sub.limits.members ?? 0],
-        ['Teams', sub.usage.teams ?? 0, sub.limits.teams ?? 0],
+      const usage: Field[] = [
+        ['Secrets', usageBar(sub.usage.secrets ?? 0, sub.limits.secrets ?? 0)],
+        ['Workspaces', usageBar(sub.usage.workspaces ?? 0, sub.limits.workspaces ?? 0)],
+        ['Environments', usageBar(sub.usage.environments ?? 0, sub.limits.environments ?? 0)],
+        ['Members', usageBar(sub.usage.members ?? 0, sub.limits.members ?? 0)],
+        ['Teams', usageBar(sub.usage.teams ?? 0, sub.limits.teams ?? 0)],
       ]
 
-      for (const [label, current, limit] of rows) {
-        const paddedLabel = label.padEnd(16)
-        output.print(`  ${chalk.dim(paddedLabel)} ${usageBar(current, limit)}`)
-      }
-
+      output.print()
+      output.print(`  ${tone.strong('Organisation')}`)
+      output.printLines(indent(fields(plan), 4))
+      output.print()
+      output.print(`  ${tone.strong('Usage')}`)
+      output.printLines(indent(fields(usage), 4))
       output.print()
     } catch (err) {
       output.handleError(err)
     }
   })
-
-function planBadge(plan: string): string {
-  switch (plan) {
-    case 'team':
-      return chalk.bgMagenta.white(` ${plan.toUpperCase()} `)
-    case 'pro':
-      return chalk.bgBlue.white(` ${plan.toUpperCase()} `)
-    default:
-      return chalk.bgGray.white(` ${plan.toUpperCase()} `)
-  }
-}

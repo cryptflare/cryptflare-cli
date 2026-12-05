@@ -64,6 +64,10 @@ environmentCommand
 
       if (opts.json) return output.json(data)
       output.success(`Created environment ${chalk.bold(data.name)} (${data.slug})`)
+      output.next([
+        [`cf secret set KEY -w ${workspace} -e ${data.slug}`, 'Store its first secret'],
+        [`cf secret list -w ${workspace} -e ${data.slug}`, 'List what it holds'],
+      ])
     } catch (err) {
       output.handleError(err)
     }

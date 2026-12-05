@@ -1,5 +1,4 @@
 import { Command } from 'commander'
-import chalk from 'chalk'
 import { existsSync } from 'node:fs'
 
 import { BRAND } from '../_vendored/brand'
@@ -10,6 +9,13 @@ import * as progress from '@/lib/progress'
 import { VERSION } from '@/version'
 import * as output from '@/lib/output'
 import { fetchLatestVersion } from '@/lib/npm-latest'
+import { SYMBOL, brandLine, hintLine, terminalWidth, tone, wrapText } from '@/lib/ui'
+
+/** Under the mark and its space, so a detail lines up with the check's name. */
+const DETAIL_INDENT = '    '
+const COLUMN_GAP = 2
+/** The arrow and the space after it. */
+const HINT_PREFIX_WIDTH = SYMBOL.arrow.length + 1
 
 type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip'
 
@@ -182,29 +188,39 @@ async function checkLatestVersion(): Promise<Check> {
 }
 
 function print(checks: Check[]) {
+  const nameWidth = Math.max(...checks.map((c) => c.name.length))
   output.print()
-  output.print(chalk.bold('  CryptFlare CLI doctor'))
-  output.print(chalk.dim(`  v${VERSION}`))
+  output.print(`  ${brandLine(VERSION)}  ${tone.muted('doctor')}`)
   output.print()
+  // On a narrow terminal (a phone, a split pane) the detail goes under the
+  // name and long text is wrapped here, so a wrapped line keeps its indent.
+  const room = terminalWidth() - DETAIL_INDENT.length
+  const longest = Math.max(...checks.map((c) => (c.detail ?? '').length))
+  const isStacked = nameWidth + COLUMN_GAP + longest > room
   for (const c of checks) {
-    const symbol = symbolFor(c.status)
-    output.print(`  ${symbol} ${c.name.padEnd(24)} ${c.detail ?? ''}`)
-    if (c.hint) {
-      output.print(`     ${chalk.dim('-> ' + c.hint)}`)
+    const paint = c.status === 'skip' ? tone.muted : (text: string) => text
+    if (isStacked) {
+      output.print(`  ${symbolFor(c.status)} ${c.name}`)
+      wrapText(c.detail ?? '', room).forEach((line) => output.print(DETAIL_INDENT + paint(line)))
+    } else {
+      output.print(`  ${symbolFor(c.status)} ${c.name.padEnd(nameWidth)}  ${paint(c.detail ?? '')}`)
     }
+    const [first = '', ...rest] = c.hint ? wrapText(c.hint, room - HINT_PREFIX_WIDTH) : []
+    if (first) output.print(DETAIL_INDENT + hintLine(tone.muted(first)))
+    rest.forEach((line) =>
+      output.print(DETAIL_INDENT + ' '.repeat(HINT_PREFIX_WIDTH) + tone.muted(line)),
+    )
   }
   output.print()
   const fail = checks.filter((c) => c.status === 'fail').length
   const warn = checks.filter((c) => c.status === 'warn').length
+  const warnings = `${warn} warning${warn === 1 ? '' : 's'}`
   if (fail > 0) {
-    output.print(
-      chalk.red(`  ${fail} failed.`) +
-        (warn ? chalk.yellow(` ${warn} warning${warn === 1 ? '' : 's'}.`) : ''),
-    )
+    output.print(`  ${tone.danger(`${fail} failed`)}${warn ? tone.muted(`, ${warnings}`) : ''}`)
   } else if (warn > 0) {
-    output.print(chalk.yellow(`  ${warn} warning${warn === 1 ? '' : 's'}.`))
+    output.print(`  ${tone.warn(warnings)}${tone.muted(', nothing failed')}`)
   } else {
-    output.print(chalk.green('  All checks passed.'))
+    output.print(`  ${tone.ok(`${SYMBOL.ok} All checks passed`)}`)
   }
   output.print()
 }
@@ -212,12 +228,12 @@ function print(checks: Check[]) {
 function symbolFor(status: CheckStatus): string {
   switch (status) {
     case 'pass':
-      return chalk.green(output.MARK.ok)
+      return tone.ok(SYMBOL.ok)
     case 'warn':
-      return chalk.yellow('!')
+      return tone.warn(SYMBOL.warn)
     case 'fail':
-      return chalk.red(output.MARK.fail)
+      return tone.danger(SYMBOL.fail)
     case 'skip':
-      return chalk.dim('-')
+      return tone.muted('-')
   }
 }

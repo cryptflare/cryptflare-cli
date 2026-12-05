@@ -1,5 +1,11 @@
 # @cryptflare/cli
 
+## 0.16.0
+
+### Minor Changes
+
+- 761c9fd: Polish the terminal output. `cf` on its own shows a short welcome with your sign-in state and the commands to start with, instead of the full command list as an error. `cf --help` groups commands (Get started, Secrets, Sync, Integrations, Organisation, This CLI) and colours commands and flags. `cf login`, `cf auth status`, `cf whoami`, `cf status` and `cf doctor` share one layout, and `cf login`, `cf init`, `cf workspace create` and `cf environment create` suggest the next command (at a terminal only, never in a script). Tables shorten their widest column to fit a narrow terminal; piped output is never shortened. Errors lead with the message, then the code: `✗ Workspace not found [RESOURCE_NOT_FOUND]` replaces `Error [RESOURCE_NOT_FOUND] Workspace not found`, so a script that matched the old text on stderr should branch on the exit code instead.
+
 ## 0.15.0
 
 ### Minor Changes

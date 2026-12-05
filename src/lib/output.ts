@@ -1,7 +1,5 @@
 import { format } from 'node:util'
 
-import chalk from 'chalk'
-
 import {
   APIError,
   AuthenticationError,
@@ -12,13 +10,29 @@ import {
 } from '@cryptflare/sdk'
 
 import { EXIT_CODES } from '@/lib/exit-codes'
+import {
+  SYMBOL,
+  command,
+  commandList,
+  hintLine,
+  indent,
+  padVisible,
+  rule,
+  terminalWidth,
+  tone,
+  truncateVisible,
+  visibleWidth,
+  type Field,
+} from '@/lib/ui'
 
 /**
  * Status marks shown before a result line. They are the CLI's own UI (the
  * same marks `cf doctor`, `cf sync` and `cf update` have always printed), kept
  * here so every command draws them the same way.
  */
-export const MARK = { ok: '\u2713', fail: '\u2717' } as const
+export const MARK = { ok: SYMBOL.ok, fail: SYMBOL.fail } as const
+
+const LOGIN_HINT = `Run ${command('cf auth login')} to sign in.`
 
 /** Writes one line of command output to stdout (data a user may pipe). Formats like `console.log`. */
 export function print(...parts: unknown[]): void {
@@ -30,8 +44,35 @@ export function printError(...parts: unknown[]): void {
   process.stderr.write(`${format(...parts)}\n`)
 }
 
+/** Writes several lines to stdout. */
+export function printLines(lines: readonly string[]): void {
+  lines.forEach((line) => print(line))
+}
+
 export function json(data: unknown) {
   print(JSON.stringify(data, null, 2))
+}
+
+const COLUMN_GAP = '  '
+const MIN_COLUMN_WIDTH = 8
+
+/**
+ * Column widths that fit the terminal: the widest column gives up a character
+ * at a time until the row fits, so a long id is cut before a short name is.
+ * In a pipe nothing is cut, since a script wants every value whole.
+ */
+function fitColumns(widths: number[]): number[] {
+  if (!process.stdout.isTTY) return widths
+  const fitted = [...widths]
+  const room = terminalWidth() - COLUMN_GAP.length * (fitted.length - 1)
+  let total = fitted.reduce((sum, width) => sum + width, 0)
+  while (total > room) {
+    const widest = Math.max(...fitted)
+    if (widest <= MIN_COLUMN_WIDTH) break
+    fitted[fitted.indexOf(widest)] = widest - 1
+    total -= 1
+  }
+  return fitted
 }
 
 export function table(rows: Record<string, string>[], opts?: { quiet?: boolean }) {
@@ -41,29 +82,27 @@ export function table(rows: Record<string, string>[], opts?: { quiet?: boolean }
   }
 
   if (rows.length === 0) {
-    print(chalk.dim('No results'))
+    print(tone.muted('No results'))
     return
   }
 
   const keys = Object.keys(rows[0] ?? {})
-  const columns = keys.map((key) => ({
-    key,
-    width: Math.max(key.length, ...rows.map((r) => (r[key] ?? '').length)),
-  }))
+  const widths = fitColumns(
+    keys.map((key) => Math.max(key.length, ...rows.map((row) => visibleWidth(row[key] ?? '')))),
+  )
+  const cell = (text: string, index: number) => {
+    const width = widths[index] ?? 0
+    return padVisible(truncateVisible(text, width), width)
+  }
+  const line = (cells: string[]) => cells.join(COLUMN_GAP).trimEnd()
 
-  const header = columns
-    .map(({ key, width }) => chalk.bold(key.toUpperCase().padEnd(width)))
-    .join('  ')
-  print(header)
-  print(chalk.dim('-'.repeat(header.length)))
-
-  rows.forEach((row) => {
-    print(columns.map(({ key, width }) => (row[key] ?? '').padEnd(width)).join('  '))
-  })
+  print(line(keys.map((key, index) => tone.strong(cell(key.toUpperCase(), index)))))
+  print(line(widths.map((width) => rule(width))))
+  rows.forEach((row) => print(line(keys.map((key, index) => cell(row[key] ?? '', index)))))
 }
 
 export function success(message: string) {
-  print(`${chalk.green(MARK.ok)} ${message}`)
+  print(`${tone.ok(SYMBOL.ok)} ${message}`)
 }
 
 /**
@@ -71,21 +110,46 @@ export function success(message: string) {
  * (`cf env > .env`, `cf secret list --json | jq`).
  */
 export function warn(message: string) {
-  printError(chalk.yellow('!') + ' ' + message)
+  printError(`${tone.warn(SYMBOL.warn)} ${message}`)
 }
 
 /** Status notes for the person at the terminal. Written to stderr, see {@link warn}. */
 export function info(message: string) {
-  printError(chalk.blue('i') + ' ' + message)
+  printError(`${tone.accent(SYMBOL.info)} ${message}`)
+}
+
+/** A line under a result that says how to fix it or what it means. Written to stderr. */
+export function hint(message: string) {
+  printError(`  ${hintLine(message)}`)
+}
+
+/**
+ * What to run after a command worked: `Next` and the commands, on stderr.
+ *
+ * Shown only to a person at a terminal. In a script or CI log it would be
+ * noise after every create, and stdout stays the command's own result.
+ */
+export function next(steps: readonly Field[]) {
+  if (!process.stderr.isTTY || steps.length === 0) return
+  printError()
+  printError(`  ${tone.muted('Next')}`)
+  indent(commandList(steps), 4).forEach((line) => printError(line))
+  printError()
+}
+
+/** The line every failure starts with: the mark, the message, then the error code. */
+function failureLine(message: string, code?: string): string {
+  const line = `${tone.danger(SYMBOL.fail)} ${message}`
+  return code ? `${line} ${tone.muted(`[${code}]`)}` : line
 }
 
 /**
  * Prints a usage problem (missing or invalid flag) to stderr and exits with
  * `EXIT_CODES.USAGE`.
  */
-export function usageError(message: string, hint?: string): never {
-  printError(chalk.red('Error:') + ` ${message}`)
-  if (hint) printError(hint)
+export function usageError(message: string, usageHint?: string): never {
+  printError(failureLine(message))
+  if (usageHint) hint(usageHint)
   process.exit(EXIT_CODES.USAGE)
 }
 
@@ -105,37 +169,33 @@ export function usageError(message: string, hint?: string): never {
  */
 export function handleError(err: unknown): never {
   if (err instanceof APIError) {
-    const code = err.code ?? 'UNKNOWN'
-    printError(chalk.red(`Error [${code}]`) + ` ${err.message}`)
-    if (err instanceof AuthenticationError) {
-      printError(chalk.dim('Run `cf auth login` to authenticate.'))
-    }
-    if (err.requestId) {
-      printError(chalk.dim(`Request ID: ${err.requestId}`))
-    }
+    printError(failureLine(err.message, err.code ?? 'UNKNOWN'))
+    if (err instanceof AuthenticationError) hint(LOGIN_HINT)
+    if (err.requestId) printError(tone.muted(`  Request ID: ${err.requestId}`))
     process.exit(err instanceof AuthenticationError ? EXIT_CODES.AUTH : EXIT_CODES.ERROR)
   }
 
   if (err instanceof ConfigurationError) {
-    printError(chalk.red('Error:') + ` ${err.message}`)
-    printError(chalk.dim('Run `cf auth login` to authenticate.'))
+    printError(failureLine(err.message))
+    // Most of these already name the command; say it once.
+    if (!err.message.includes('cf auth login')) hint(LOGIN_HINT)
     process.exit(EXIT_CODES.AUTH)
   }
 
   if (err instanceof CryptFlareError) {
     // Connection / timeout errors share the SDK base but lack a stable code
     // we want to branch on.
-    const code = err.code ?? 'ERROR'
-    printError(chalk.red(`Error [${code}]`) + ` ${err.message}`)
+    printError(failureLine(err.message, err.code ?? 'ERROR'))
     const network = err instanceof ConnectionError || err instanceof TimeoutError
+    if (network) hint(`Check your connection, then run ${command('cf doctor')}.`)
     process.exit(network ? EXIT_CODES.NETWORK : EXIT_CODES.ERROR)
   }
 
   if (err instanceof Error) {
-    printError(chalk.red('Error:') + ` ${err.message}`)
+    printError(failureLine(err.message))
     process.exit(EXIT_CODES.ERROR)
   }
 
-  printError(chalk.red('Unknown error'))
+  printError(failureLine('Unknown error'))
   process.exit(EXIT_CODES.ERROR)
 }

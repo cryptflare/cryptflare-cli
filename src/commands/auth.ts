@@ -8,7 +8,19 @@ import { BRAND } from '../_vendored/brand'
 
 import { getAnonymousClient, getClient, resetClient, ApiError } from '@/lib/api'
 import { getToken, setToken, clearToken, setOrg, getConfigPath } from '@/lib/config'
-import { success, warn, handleError, print, MARK } from '@/lib/output'
+import { success, warn, handleError, hint, next, print, printLines } from '@/lib/output'
+import {
+  SYMBOL,
+  box,
+  brandLine,
+  command,
+  fields,
+  hintLine,
+  indent,
+  planBadge,
+  statusLine,
+  tone,
+} from '@/lib/ui'
 import * as progress from '@/lib/progress'
 import {
   classifyCredentialCheck,
@@ -20,7 +32,6 @@ import { EXIT_CODES } from '@/lib/exit-codes'
 import { pollForApproval } from '@/lib/device-poll'
 import { VERSION } from '@/version'
 
-const DIVIDER = chalk.dim('─'.repeat(48))
 const BASE_URL_LABEL = process.env.CF_API_URL ?? BRAND.urls.api
 
 type TokenResponse = {
@@ -55,8 +66,7 @@ function buildLoginCommand(): Command {
     .option('-f, --force', 'Sign in again even though the saved key still works, replacing it')
     .action(async (opts: { force?: boolean }) => {
       print()
-      print(`  ${chalk.bold(BRAND.name)} CLI`)
-      print(DIVIDER)
+      print(`  ${brandLine(VERSION)}`)
 
       const existing = getToken()
       const decision = await decideLogin({
@@ -69,27 +79,23 @@ function buildLoginCommand(): Command {
         const masked = existing.slice(0, 12) + '...' + existing.slice(-4)
         print()
         if (decision.reason === 'valid') {
-          warn(`Already authenticated: ${chalk.dim(masked)}`)
-          print()
-          print(`  To sign in again and replace it, run ${chalk.cyan(`${LOGIN_COMMAND} --force`)}.`)
+          warn(`Already signed in: ${tone.muted(masked)}`)
+          hint(`${command(`${LOGIN_COMMAND} --force`)} signs in again and replaces it`)
         } else {
           warn(
-            `A key is saved (${chalk.dim(masked)}) but the API at ${BASE_URL_LABEL} could not be reached to check it.`,
+            `A key is saved (${tone.muted(masked)}) but the API at ${BASE_URL_LABEL} could not be reached to check it.`,
           )
-          print()
-          print('  Nothing was changed. Try again when you are online,')
-          print(
-            `  or run ${chalk.cyan(`${LOGIN_COMMAND} --force`)} to replace the key without checking it.`,
-          )
+          hint('Nothing was changed. Try again when you are online')
+          hint(`${command(`${LOGIN_COMMAND} --force`)} replaces the key without checking it`)
         }
-        print(`  To use a different key, set ${chalk.cyan('CF_TOKEN')} env var.`)
+        hint(`Set ${command('CF_TOKEN')} to use a different key`)
         print()
         return
       }
 
       if (decision.reason === 'invalid') {
         print()
-        print(`  ${chalk.dim('The saved key is no longer valid. Signing in again.')}`)
+        print(`  ${tone.muted('The saved key is no longer valid. Signing in again.')}`)
       }
       if (existing && process.env.CF_TOKEN) {
         print()
@@ -117,32 +123,29 @@ function buildLoginCommand(): Command {
 
         const minutes = Math.round(device.expiresIn / 60)
         print()
-        print(`  ${chalk.bold('Authorize this device')}`)
+        print(`  ${tone.strong('Approve this device in your browser')}`)
         print()
-        const codeStr = `Code:  ${device.userCode}`
-        const boxWidth = codeStr.length + 8
-        const pad = ' '.repeat(boxWidth - codeStr.length - 2)
-        print(`  ┌${'─'.repeat(boxWidth)}┐`)
-        print(`  │${' '.repeat(boxWidth)}│`)
-        print(`  │  Code:  ${chalk.bold.yellow(device.userCode)}${pad}│`)
-        print(`  │${' '.repeat(boxWidth)}│`)
-        print(`  └${'─'.repeat(boxWidth)}┘`)
+        printLines(indent(box([`${tone.muted('Code')}  ${chalk.bold.yellow(device.userCode)}`])))
         print()
-        print(`  ${chalk.dim('URL:')}  ${chalk.cyan(device.verificationUrl)}`)
-        print()
-        print(
-          `  Type the code above in the browser. It works once and expires in ${minutes} minutes.`,
+        printLines(
+          indent(
+            fields([
+              ['Open', command(device.verificationUrl)],
+              ['Then', `Type the code. It works once and expires in ${minutes} minutes.`],
+            ]),
+          ),
         )
+        print()
         print(
-          `  ${chalk.dim(`${BRAND.name} never asks you to approve a sign-in from a link someone sent you.`)}`,
+          `  ${tone.muted(`${BRAND.name} never asks you to approve a sign-in from a link someone sent you.`)}`,
         )
         print()
 
         try {
           await open(device.verificationUrl)
-          print(`  ${chalk.green(MARK.ok)} Browser opened automatically`)
+          print(`  ${tone.ok(SYMBOL.ok)} Opened your browser`)
         } catch {
-          print(`  ${chalk.dim('Open the URL above in your browser')}`)
+          print(`  ${hintLine('Open the link above in your browser')}`)
         }
 
         print()
@@ -162,8 +165,8 @@ function buildLoginCommand(): Command {
 
         if (outcome.kind === 'denied') {
           progress.fail('Sign-in denied in the browser. Nothing was signed in.')
-          print(
-            `  ${chalk.dim(`If you did not start it, review your sessions: ${BRAND.urls.app}/settings?tab=security`)}`,
+          hint(
+            `If you did not start it, review your sessions: ${BRAND.urls.app}/settings?tab=security`,
           )
           process.exit(EXIT_CODES.AUTH)
         }
@@ -188,13 +191,21 @@ function buildLoginCommand(): Command {
         const masked = result.apiKey.slice(0, 12) + '...' + result.apiKey.slice(-4)
 
         print()
-        print(`  ${chalk.green(MARK.ok)} ${chalk.bold('Authenticated successfully')}`)
-        print(DIVIDER)
-        print(`  ${chalk.dim('Key:')}      ${masked}`)
-        print(`  ${chalk.dim('User:')}     ${result.user.email}`)
-        print(`  ${chalk.dim('Org:')}      ${result.org}`)
-        print(`  ${chalk.dim('Saved to:')} ${getConfigPath()}`)
+        print(`  ${tone.ok(SYMBOL.ok)} ${tone.strong(`Signed in as ${result.user.email}`)}`)
         print()
+        printLines(
+          indent(
+            fields([
+              ['Key', masked],
+              ['Organisation', result.org],
+              ['Saved to', tone.muted(getConfigPath())],
+            ]),
+          ),
+        )
+        next([
+          ['cf init', 'Pick a default workspace and environment'],
+          ['cf whoami', 'See your account and plan'],
+        ])
       } catch (err) {
         progress.stop()
         handleError(err)
@@ -211,14 +222,13 @@ authCommand
     const token = getToken()
 
     print()
-    print(`  ${chalk.bold(BRAND.name)} CLI`)
-    print(DIVIDER)
+    print(`  ${brandLine(VERSION)}`)
+    print()
 
     if (!token) {
+      print(`  ${statusLine('off', 'Not signed in')}`)
       print()
-      print(`  ${chalk.dim('Not authenticated')}`)
-      print()
-      print(`  Run ${chalk.cyan(LOGIN_COMMAND)} to get started.`)
+      print(`  ${hintLine(`${command(LOGIN_COMMAND)} signs you in from the browser`)}`)
       print()
       return
     }
@@ -229,33 +239,41 @@ authCommand
     try {
       const { user, organisations } = await getClient().auth.getMe()
 
+      print(`  ${statusLine('ok', 'Signed in')}`)
       print()
-      print(`  ${chalk.green('●')} ${chalk.bold('Authenticated')}`)
-      print()
-      print(`  ${chalk.dim('Key:')}    ${masked}`)
-      print(`  ${chalk.dim('Source:')} ${source}`)
-      print(`  ${chalk.dim('User:')}   ${user.email}`)
-      print(`  ${chalk.dim('API:')}    ${BRAND.urls.api}`)
+      printLines(
+        indent(
+          fields([
+            ['User', user.email],
+            ['Key', masked],
+            ['Source', source],
+            ['API', BRAND.urls.api],
+          ]),
+        ),
+      )
 
       if (organisations.length > 0) {
         print()
-        print(`  ${chalk.bold('Organisations:')}`)
+        print(`  ${tone.strong('Organisations')}`)
         organisations.forEach((org) => {
-          print(
-            `    ${chalk.cyan('●')} ${org.name} ${chalk.dim(`(${org.plan})`)} ${chalk.dim('-')} ${chalk.dim(org.role)}`,
-          )
+          print(`    ${org.name}  ${planBadge(org.plan)}  ${tone.muted(org.role)}`)
         })
       }
       print()
     } catch {
+      print(`  ${statusLine('warn', 'Key saved, but it could not be checked')}`)
       print()
-      print(`  ${chalk.yellow('●')} ${chalk.bold('Key saved but cannot verify')}`)
+      printLines(
+        indent(
+          fields([
+            ['Key', masked],
+            ['Source', source],
+            ['API', BRAND.urls.api],
+          ]),
+        ),
+      )
       print()
-      print(`  ${chalk.dim('Key:')}    ${masked}`)
-      print(`  ${chalk.dim('Source:')} ${source}`)
-      print(`  ${chalk.dim('API:')}    ${BRAND.urls.api}`)
-      print()
-      print(`  ${chalk.dim('The API may be unreachable or the key may be expired.')}`)
+      print(`  ${hintLine('The API may be unreachable, or the key may have expired')}`)
       print()
     }
   })
@@ -264,16 +282,12 @@ function buildLogoutCommand(): Command {
   return new Command('logout').description('Remove saved API key').action(() => {
     const token = getToken()
     if (!token) {
-      print()
-      print(chalk.dim('  No saved API key found.'))
-      print()
+      print(tone.muted('Not signed in, so there was no key to remove.'))
       return
     }
     clearToken()
     resetClient()
-    print()
-    success('API key removed')
-    print()
+    success('Signed out. The saved key was removed.')
   })
 }
 
