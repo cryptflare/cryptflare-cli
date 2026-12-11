@@ -165,7 +165,7 @@ async function connect(opts: ConnectOptions): Promise<void> {
     )
   }
 
-  const { created, skipped } = await createPushes(client, organisation, plan, repo, {
+  const { created, merged, skipped } = await createPushes(client, organisation, plan, repo, {
     syncMode: opts.auto ? 'auto' : 'manual',
     keyPrefix: opts.prefix,
     keyFilter: parseKeyList(opts.only),
@@ -173,12 +173,17 @@ async function connect(opts: ConnectOptions): Promise<void> {
     push: opts.push,
   })
 
-  if (opts.json) return output.json({ repository: where, created, skipped })
+  if (opts.json) return output.json({ repository: where, created, merged, skipped })
   for (const connection of created) {
     const destination = connection.githubEnvironment
       ? `environment ${connection.githubEnvironment}`
       : 'repository secrets'
     output.success(`${connection.env} -> ${where} ${destination} (${connection.id})`)
+  }
+  for (const connection of merged) {
+    output.success(
+      `${connection.env} -> ${where}: keys added to the existing push (${connection.id})`,
+    )
   }
   for (const env of skipped) output.info(`${env} already pushes to ${where}; left as it is.`)
   if (created.length === 0) return
@@ -262,6 +267,45 @@ githubCommand
           'last push': c.lastSyncStatus ?? 'never',
         })),
       )
+    } catch (err) {
+      output.handleError(err)
+    }
+  })
+
+githubCommand
+  .command('tidy')
+  .description('Merge pushes split per secret into one per environment and repository')
+  .option('--yes', 'Merge them; without it, only list what would merge')
+  .option('-o, --org <id>', 'CryptFlare organisation ID')
+  .option('--json', 'Output as JSON')
+  .addHelpText(
+    'after',
+    `
+Each environment and repository needs one push: it pushes every secret, or the
+keys it names. Older setups made one push per secret, which spends a sync
+connection each. tidy folds them into the oldest one, which then pushes and owns
+every key they did. Nothing on GitHub is overwritten or deleted.`,
+  )
+  .action(async (opts: { yes?: boolean; org?: string; json?: boolean }) => {
+    try {
+      const organisation = resolveOrg(opts)
+      const { data } = await getClient().syncConnections.consolidate({
+        organisation,
+        dryRun: opts.yes !== true,
+      })
+      if (opts.json) return output.json(data)
+      if (data.groups.length === 0) return output.info('No duplicate pushes. Nothing to merge.')
+      for (const group of data.groups) {
+        const config = group.providerConfig
+        const where = `${String(config['owner'] ?? '')}/${String(config['repo'] ?? '')}`
+        const label = group.provider === 'github' ? where : group.provider
+        const keys = group.keyFilter ? group.keyFilter.join(', ') : 'every secret'
+        output.print(`  ${label}: ${group.mergedIds.length + 1} pushes -> 1 (${keys})`)
+      }
+      if (data.dryRun) {
+        output.print()
+        output.print(chalk.dim(`  Run cf github tidy --yes to merge ${data.removed} of them.`))
+      } else output.success(`Merged ${data.removed} duplicate pushes.`)
     } catch (err) {
       output.handleError(err)
     }

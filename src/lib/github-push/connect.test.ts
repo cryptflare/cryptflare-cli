@@ -22,7 +22,7 @@ export function fakeClient(state: Partial<Fake> = {}) {
   const create = vi.fn(async (input: Record<string, unknown>) => {
     const id = `sc_${s.connections.length + 1}`
     s.connections.push({ ...input, id })
-    return { data: { id } }
+    return { data: { id, merged: false } }
   })
   const trigger = vi.fn(async () => ({}))
   const client = {
@@ -163,6 +163,60 @@ describe('createPushes', () => {
       }),
     )
     expect(trigger).toHaveBeenCalledOnce()
+  })
+
+  it('adds named keys to an existing push instead of skipping it', async () => {
+    const { client, create, trigger } = fakeClient({
+      integrations: [INSTALLED],
+      repos: ['acme/api'],
+      connections: [
+        {
+          provider: 'github',
+          environmentId: 'env_prod',
+          providerConfig: { owner: 'acme', repo: 'api', environment: 'production' },
+        },
+      ],
+    })
+    create.mockResolvedValueOnce({ data: { id: 'sc_old', merged: true } })
+    const plan = await planGithubPushes(client, {
+      organisation: 'org',
+      workspace: 'api',
+      targets,
+      repo,
+    })
+    const result = await createPushes(client, 'org', plan, repo, {
+      syncMode: 'manual',
+      keyFilter: ['STRIPE_SECRET_KEY'],
+      push: true,
+    })
+    expect(result).toMatchObject({ created: [], skipped: [] })
+    expect(result.merged).toEqual([
+      { id: 'sc_old', env: 'production', githubEnvironment: 'production' },
+    ])
+    expect(trigger).not.toHaveBeenCalled()
+  })
+
+  it('leaves an existing push alone when no keys are named', async () => {
+    const { client, create } = fakeClient({
+      integrations: [INSTALLED],
+      repos: ['acme/api'],
+      connections: [
+        {
+          provider: 'github',
+          environmentId: 'env_prod',
+          providerConfig: { owner: 'acme', repo: 'api', environment: 'production' },
+        },
+      ],
+    })
+    const plan = await planGithubPushes(client, {
+      organisation: 'org',
+      workspace: 'api',
+      targets,
+      repo,
+    })
+    const result = await createPushes(client, 'org', plan, repo, { syncMode: 'manual' })
+    expect(result.skipped).toEqual(['production'])
+    expect(create).not.toHaveBeenCalled()
   })
 })
 

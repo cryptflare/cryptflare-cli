@@ -98,18 +98,25 @@ export async function planGithubPushes(
 
 export type CreatedPush = { id: string; env: string; githubEnvironment: string | null }
 
-/** Creates the pushes the plan does not have yet. */
+/**
+ * Creates the pushes the plan does not have yet. A push that exists is left
+ * alone, unless keys were named: then they are added to it (the API merges a
+ * create for the same environment and repository into the existing push), so
+ * one repository is always one connection, never one per secret.
+ */
 export async function createPushes(
   client: CryptFlare,
   organisation: string,
   plan: GithubPushPlan,
   repo: RepoRef,
   options: PushOptions,
-): Promise<{ created: CreatedPush[]; skipped: string[] }> {
+): Promise<{ created: CreatedPush[]; merged: CreatedPush[]; skipped: string[] }> {
   const created: CreatedPush[] = []
+  const merged: CreatedPush[] = []
   const skipped: string[] = []
+  const addsKeys = (options.keyFilter?.length ?? 0) > 0
   for (const target of plan.targets) {
-    if (target.exists) {
+    if (target.exists && !addsKeys) {
       skipped.push(target.environmentSlug)
       continue
     }
@@ -132,16 +139,19 @@ export async function createPushes(
       ...(options.keyFilter ? { keyFilter: options.keyFilter } : {}),
       ...(options.excludeKeys ? { excludeKeys: options.excludeKeys } : {}),
     })
-    created.push({
+    const push = {
       id: connection.id,
       env: target.environmentSlug,
       githubEnvironment: target.githubEnvironment,
-    })
+    }
+    // A merged push already queued its sync when the keys were added.
+    if (connection.merged) merged.push(push)
+    else created.push(push)
   }
   if (options.push) {
     for (const connection of created) {
       await client.syncConnections.trigger({ organisation, connectionId: connection.id })
     }
   }
-  return { created, skipped }
+  return { created, merged, skipped }
 }

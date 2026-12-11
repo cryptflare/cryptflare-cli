@@ -1,5 +1,19 @@
 # @cryptflare/cli
 
+## 0.17.0
+
+### Minor Changes
+
+- 2d76769: Keep one sync connection per environment and repository, not one per secret.
+  - `cf github connect --only KEY` on a repository that already has a push adds the key to that push instead of skipping it.
+  - Add `cf github tidy`: it lists pushes split per secret, and `cf github tidy --yes` merges each group into its oldest push. Nothing on GitHub is overwritten or deleted.
+  - SDK: add `syncConnections.consolidate({ dryRun })`. `syncConnections.create()` now returns `merged`, `keyFilter` and `excludeKeys`; `merged` is true when the API added the keys to the existing connection for that scope and destination.
+
+### Patch Changes
+
+- Updated dependencies [2d76769]
+  - @cryptflare/sdk@1.6.0
+
 ## 0.16.0
 
 ### Minor Changes
